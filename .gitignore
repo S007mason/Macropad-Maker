@@ -1,11 +1,33 @@
-﻿# CompilaciÃ³n y binarios
+
+# Compilacion y binarios
 *.class
 /build/
+/target/
 /dist/
 /nbproject/private/
 /nbproject/project.xml.ui*
+
+# Dependencias
+node_modules/
+
+# Python
+__pycache__/
+*.pyc
 
 # Logs y temporales
 *.log
 *.tmp
 *.bak
+
+# Variables de entorno
+.env
+
+# Datos y almacenamiento
+storage/projects/*
+storage/exports/*
+storage/temporary/*
+!storage/*/.gitkeep
+
+# IDE y editores
+.idea/
+.vscode/

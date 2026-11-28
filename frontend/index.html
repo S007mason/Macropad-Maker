@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Macropads Maker</title>
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="brand">Macropads Maker</div>
+      <nav id="actions">
+        <button data-act="new">Nuevo</button>
+        <button data-act="save">Guardar</button>
+        <button data-act="load">Cargar</button>
+        <button data-act="generate" class="primary">Generar</button>
+        <button data-act="export" disabled>Exportar ZIP</button>
+        <select id="download" disabled aria-label="Descargar archivo"><option value="">Descargar…</option></select>
+      </nav>
+      <div id="account"></div>
+    </header>
+    <aside id="left" aria-label="Parámetros"></aside>
+    <main id="center">
+      <div id="viewbar"></div>
+      <div id="viewport"></div>
+      <div id="busy" hidden>Generando geometría CAD…</div>
+    </main>
+    <aside id="right" aria-label="Información"></aside>
+  </div>
+  <dialog id="dialog"></dialog>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
