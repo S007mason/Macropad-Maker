@@ -1,0 +1,11 @@
+﻿# CompilaciÃ³n y binarios
+*.class
+/build/
+/dist/
+/nbproject/private/
+/nbproject/project.xml.ui*
+
+# Logs y temporales
+*.log
+*.tmp
+*.bak
