@@ -1,10 +1,10 @@
-package service;
+package com.service;
 
-import enums.Rotacion;
-import enums.TipoCelda;
-import model.BaseMacropad;
-import model.Macropad;
-import model.MallaMacropad;
+import com.enums.Rotacion;
+import com.enums.TipoCelda;
+import com.model.BaseMacropad;
+import com.model.Macropad;
+import com.model.MallaMacropad;
 
 public class MacropadService {
 

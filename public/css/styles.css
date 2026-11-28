@@ -730,3 +730,12 @@ body {
     display: none;
   }
 }
+.btn-primary {
+  background: var(--accent-blue);
+  color: #0b1120;
+  font-weight: 600;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #7dd3fc;
+}

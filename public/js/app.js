@@ -26,6 +26,8 @@ const dom = {
   btnRotateStep: document.getElementById('btn-rotate-step'),
   btnUndo: document.getElementById('btn-undo'),
   btnReset: document.getElementById('btn-reset'),
+  btnDownloadMalla: document.getElementById('btn-download-malla'),
+  btnDownloadBase: document.getElementById('btn-download-base'),
   statusBar: document.getElementById('status-bar'),
   rotButtons: document.querySelectorAll('.rot-btn'),
   dpadButtons: document.querySelectorAll('.dpad-btn'),
@@ -35,16 +37,13 @@ const dom = {
 const keyOf = (x, y) => `${x},${y}`;
 const parseKey = (str) => str.split(',').map(Number);
 
-/**
- * Guarda una instantánea del estado actual para permitir deshacer
- */
 function saveHistory() {
   state.history.push({
     cells: new Set(state.cells),
     mcu: { ...state.mcu }
   });
   if (state.history.length > 30) state.history.shift();
-  dom.btnUndo.disabled = false;
+  if (dom.btnUndo) dom.btnUndo.disabled = false;
 }
 
 function undo() {
@@ -52,18 +51,15 @@ function undo() {
   const prev = state.history.pop();
   state.cells = prev.cells;
   state.mcu = prev.mcu;
-  dom.btnUndo.disabled = state.history.length === 0;
+  if (dom.btnUndo) dom.btnUndo.disabled = state.history.length === 0;
   setStatus('Última acción deshecha.');
   render();
 }
 
 function setStatus(htmlText) {
-  dom.statusBar.innerHTML = htmlText;
+  if (dom.statusBar) dom.statusBar.innerHTML = htmlText;
 }
 
-/**
- * Carga una distribución predefinida
- */
 function loadPreset(type, recordHistory = true) {
   if (recordHistory) saveHistory();
   state.cells.clear();
@@ -92,9 +88,6 @@ function loadPreset(type, recordHistory = true) {
   render();
 }
 
-/**
- * Calcula los límites de las celdas activas
- */
 function getBounds() {
   let minX = Infinity, maxX = -Infinity;
   let minY = Infinity, maxY = -Infinity;
@@ -117,9 +110,6 @@ function getBounds() {
   };
 }
 
-/**
- * Verifica mediante BFS que todos los módulos sigan formando una única pieza continua
- */
 function remainsConnected(candidateCells) {
   if (candidateCells.size === 0) return false;
   const start = candidateCells.values().next().value;
@@ -147,9 +137,6 @@ function remainsConnected(candidateCells) {
   return visited.size === candidateCells.size;
 }
 
-/**
- * Añade un módulo individual en una celda adyacente
- */
 function addModule(x, y) {
   const k = keyOf(x, y);
   if (state.cells.has(k)) return;
@@ -159,9 +146,6 @@ function addModule(x, y) {
   render();
 }
 
-/**
- * Elimina un módulo individual si no es el MCU y mantiene la continuidad
- */
 function removeModule(x, y) {
   if (state.mcu.x === x && state.mcu.y === y) {
     setStatus('No puedes eliminar el hueco del <strong>MCU</strong>. Muévelo primero.');
@@ -185,9 +169,6 @@ function removeModule(x, y) {
   render();
 }
 
-/**
- * Expande el teclado añadiendo módulos en una de las 4 direcciones
- */
 function expandDirection(dir) {
   const { minX, maxX, minY, maxY } = getBounds();
   saveHistory();
@@ -223,9 +204,6 @@ function expandDirection(dir) {
   render();
 }
 
-/**
- * Mueve el hueco del microcontrolador a una nueva celda activa
- */
 function moveMcuTo(x, y) {
   if (!state.cells.has(keyOf(x, y))) return;
   if (state.mcu.x === x && state.mcu.y === y) return;
@@ -242,9 +220,6 @@ function moveMcuTo(x, y) {
   render();
 }
 
-/**
- * Rota el microcontrolador en intervalos de 90°
- */
 function setMcuRotation(deg) {
   const normalized = ((deg % 360) + 360) % 360;
   if (state.mcu.rotation === normalized) return;
@@ -256,17 +231,14 @@ function setMcuRotation(deg) {
 
 function toggleMoveMcuMode(forceState) {
   state.moveMcuMode = typeof forceState === 'boolean' ? forceState : !state.moveMcuMode;
-  dom.btnMoveMcu.classList.toggle('active', state.moveMcuMode);
-  dom.gridBoard.classList.toggle('move-mcu-mode', state.moveMcuMode);
+  dom.btnMoveMcu?.classList.toggle('active', state.moveMcuMode);
+  dom.gridBoard?.classList.toggle('move-mcu-mode', state.moveMcuMode);
 
   if (state.moveMcuMode) {
     setStatus('Modo reubicación: haz clic en cualquier módulo para colocar el <strong>MCU</strong>.');
   }
 }
 
-/**
- * Calcula las ranuras adyacentes vacías donde el usuario puede añadir módulos
- */
 function getGhostSlots() {
   const ghosts = new Set();
   state.cells.forEach((k) => {
@@ -285,14 +257,60 @@ function getGhostSlots() {
   return ghosts;
 }
 
-/**
- * Renderiza la cuadrícula CAD, las cotas y el panel lateral
- */
+function serializarDisenoActual() {
+  const bounds = getBounds();
+  const modulosNormalizados = Array.from(state.cells).map((k) => {
+    const [x, y] = parseKey(k);
+    return {
+      x: x - bounds.minX,
+      y: y - bounds.minY
+    };
+  });
+
+  return {
+    filas: bounds.rows,
+    columnas: bounds.cols,
+    numeroHuecos: state.cells.size,
+    mcu: {
+      x: state.mcu.x - bounds.minX,
+      y: state.mcu.y - bounds.minY,
+      rotacion: state.mcu.rotation
+    },
+    modulos: modulosNormalizados
+  };
+}
+
+async function handleDescargarParteStl(parte) {
+  if (typeof MacropadAPI === 'undefined') {
+    setStatus('Error: <strong>api.js</strong> no se ha cargado correctamente.');
+    return;
+  }
+
+  if (dom.btnDownloadMalla) dom.btnDownloadMalla.disabled = true;
+  if (dom.btnDownloadBase) dom.btnDownloadBase.disabled = true;
+
+  const etiqueta = parte === 'base' ? 'la Base con desnivel (20 mm)' : 'la Malla superior';
+  setStatus(`Generando STL de <strong>${etiqueta}</strong> en Java...`);
+
+  try {
+    const payload = serializarDisenoActual();
+    const archivo = await MacropadAPI.descargarStl(payload, parte);
+    setStatus(`Descargado: <strong>${archivo}</strong>`);
+  } catch (error) {
+    console.error(error);
+    setStatus('Error al conectar con Java (8080). Verifica que <strong>Main.java</strong> esté ejecutándose.');
+  } finally {
+    if (dom.btnDownloadMalla) dom.btnDownloadMalla.disabled = false;
+    if (dom.btnDownloadBase) dom.btnDownloadBase.disabled = false;
+  }
+}
+
 function render() {
+  if (!dom.gridBoard) return;
+
   const bounds = getBounds();
   const ghosts = getGhostSlots();
 
-  // Incluimos un anillo exterior de 1 celda para los botones fantasma (+)
   const renderMinX = bounds.minX - 1;
   const renderMaxX = bounds.maxX + 1;
   const renderMinY = bounds.minY - 1;
@@ -326,12 +344,10 @@ function render() {
             </div>
           `;
 
-          // Clic rápido en el MCU rota +90°
           mcuEl.addEventListener('click', () => {
             setMcuRotation(state.mcu.rotation + 90);
           });
 
-          // Soporte Drag & Drop nativo
           mcuEl.addEventListener('dragstart', (e) => {
             e.dataTransfer.setData('text/plain', 'mcu');
             e.dataTransfer.effectAllowed = 'move';
@@ -353,7 +369,6 @@ function render() {
             }
           });
 
-          // Eventos para recibir el MCU arrastrado
           keyEl.addEventListener('dragover', (e) => {
             e.preventDefault();
             keyEl.classList.add('drop-target');
@@ -390,36 +405,28 @@ function render() {
   updateMetrics(bounds);
 }
 
-/**
- * Actualiza cotas visuales y métricas numéricas del panel lateral
- */
 function updateMetrics(bounds) {
   const widthMm = (bounds.cols * PITCH_MM).toFixed(1);
   const heightMm = (bounds.rows * PITCH_MM).toFixed(1);
 
-  dom.dimWidthLabel.textContent = `${bounds.cols}u (${widthMm} mm)`;
-  dom.dimHeightLabel.textContent = `${bounds.rows}u (${heightMm} mm)`;
+  if (dom.dimWidthLabel) dom.dimWidthLabel.textContent = `${bounds.cols}u (${widthMm} mm)`;
+  if (dom.dimHeightLabel) dom.dimHeightLabel.textContent = `${bounds.rows}u (${heightMm} mm)`;
 
-  dom.statGrid.textContent = `${bounds.rows} × ${bounds.cols}`;
-  dom.statModules.textContent = `${state.cells.size} uds`;
-  dom.statWidth.textContent = `${widthMm} mm`;
-  dom.statHeight.textContent = `${heightMm} mm`;
+  if (dom.statGrid) dom.statGrid.textContent = `${bounds.rows} × ${bounds.cols}`;
+  if (dom.statModules) dom.statModules.textContent = `${state.cells.size} uds`;
+  if (dom.statWidth) dom.statWidth.textContent = `${widthMm} mm`;
+  if (dom.statHeight) dom.statHeight.textContent = `${heightMm} mm`;
 
-  // Coordenadas relativas al origen superior izquierdo actual (0-indexado)
   const relX = state.mcu.x - bounds.minX;
   const relY = state.mcu.y - bounds.minY;
-  dom.mcuCoords.textContent = `X:${relX} Y:${relY}`;
+  if (dom.mcuCoords) dom.mcuCoords.textContent = `X:${relX} Y:${relY}`;
 
-  // Estado activo de los botones de rotación
   dom.rotButtons.forEach((btn) => {
     const deg = Number(btn.dataset.deg);
     btn.classList.toggle('active', deg === state.mcu.rotation);
   });
 }
 
-/**
- * Inicialización de eventos
- */
 function init() {
   dom.dpadButtons.forEach((btn) => {
     btn.addEventListener('click', () => expandDirection(btn.dataset.dir));
@@ -429,16 +436,19 @@ function init() {
     btn.addEventListener('click', () => setMcuRotation(Number(btn.dataset.deg)));
   });
 
-  dom.btnRotateStep.addEventListener('click', () => {
+  dom.btnRotateStep?.addEventListener('click', () => {
     setMcuRotation(state.mcu.rotation + 90);
   });
 
-  dom.btnMoveMcu.addEventListener('click', () => toggleMoveMcuMode());
-  dom.btnUndo.addEventListener('click', undo);
-  dom.btnReset.addEventListener('click', () => {
+  dom.btnMoveMcu?.addEventListener('click', () => toggleMoveMcuMode());
+  dom.btnUndo?.addEventListener('click', undo);
+  dom.btnReset?.addEventListener('click', () => {
     loadPreset('3x3', true);
     setStatus('Diseño reiniciado a cuadrícula base 3×3.');
   });
+
+  dom.btnDownloadMalla?.addEventListener('click', () => handleDescargarParteStl('malla'));
+  dom.btnDownloadBase?.addEventListener('click', () => handleDescargarParteStl('base'));
 
   dom.presetButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -447,7 +457,6 @@ function init() {
     });
   });
 
-  // Atajos de teclado (R para rotar MCU, Ctrl+Z para deshacer)
   document.addEventListener('keydown', (e) => {
     if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) {
       setMcuRotation(state.mcu.rotation + 90);
