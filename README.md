@@ -45,7 +45,6 @@ Aquí se mostrarán algunas capturas de la aplicación.
   <em>Vista previa del diseño</em>
 </p>
 
-> Las imágenes son espacios reservados. Añade las capturas reales en `docs/images/` utilizando esos nombres.
 
 ## Funcionalidades
 
