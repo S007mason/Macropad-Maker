@@ -3,18 +3,48 @@
  */
 const PITCH_MM = 19.05; // Estándar Cherry MX 1u en milímetros
 
+const MCU_CATALOG = {
+  'xiao-rp2040': {
+    nombre: 'XIAO RP2040',
+    pcbLabel: '17.8×17.5 mm · Paso 2.54 mm',
+    pinesPorLado: 7,
+    celdasLargo: 1
+  },
+  'rp2040-zero': {
+    nombre: 'RP2040-Zero',
+    pcbLabel: '18.0×23.5 mm · Paso 2.54 mm',
+    pinesPorLado: 9,
+    celdasLargo: 2
+  },
+  'pro-micro': {
+    nombre: 'Pro Micro',
+    pcbLabel: '18.0×33.0 mm · Paso 2.54 mm',
+    pinesPorLado: 12,
+    celdasLargo: 2
+  },
+  'nice-nano': {
+    nombre: 'Nice!Nano v2',
+    pcbLabel: '18.0×33.0 mm · Paso 2.54 mm',
+    pinesPorLado: 12,
+    celdasLargo: 2
+  }
+};
+
 const state = {
-  cells: new Set(),       // Coordenadas "x,y" de los módulos activos
-  mcu: { x: 1, y: 0, rotation: 0 },
+  cells: new Set(),
+  mcu: {
+    x: 1,
+    y: 0,
+    rotation: 0,
+    modelo: 'xiao-rp2040',
+    tipoEncaje: 'plano' // 'plano' | 'pines'
+  },
   moveMcuMode: false,
   history: []
 };
 
-// Referencias al DOM
 const dom = {
   gridBoard: document.getElementById('grid-board'),
-  rulerTop: document.getElementById('ruler-top'),
-  rulerLeft: document.getElementById('ruler-left'),
   dimWidthLabel: document.getElementById('dim-width-label'),
   dimHeightLabel: document.getElementById('dim-height-label'),
   statGrid: document.getElementById('stat-grid'),
@@ -22,6 +52,9 @@ const dom = {
   statWidth: document.getElementById('stat-width'),
   statHeight: document.getElementById('stat-height'),
   mcuCoords: document.getElementById('mcu-coords'),
+  selectMcuModel: document.getElementById('select-mcu-model'),
+  mcuSpecInfo: document.getElementById('mcu-spec-info'),
+  mountCards: document.querySelectorAll('.mount-card'),
   btnMoveMcu: document.getElementById('btn-move-mcu'),
   btnRotateStep: document.getElementById('btn-rotate-step'),
   btnUndo: document.getElementById('btn-undo'),
@@ -60,6 +93,64 @@ function setStatus(htmlText) {
   if (dom.statusBar) dom.statusBar.innerHTML = htmlText;
 }
 
+function getMcuSpec() {
+  return MCU_CATALOG[state.mcu.modelo] || MCU_CATALOG['xiao-rp2040'];
+}
+
+/**
+ * Devuelve las celdas ocupadas por el MCU: { anchorKey, secondaryKey | null }
+ */
+function getMcuOccupiedCells() {
+  const spec = getMcuSpec();
+  const anchorKey = keyOf(state.mcu.x, state.mcu.y);
+
+  if (spec.celdasLargo <= 1) {
+    return { anchorKey, secondaryKey: null };
+  }
+
+  const dirOffsets = {
+    0:   [0, 1],
+    90:  [-1, 0],
+    180: [0, -1],
+    270: [1, 0]
+  };
+  const [dx, dy] = dirOffsets[state.mcu.rotation] || [0, 1];
+  const secKey = keyOf(state.mcu.x + dx, state.mcu.y + dy);
+
+  return {
+    anchorKey,
+    secondaryKey: state.cells.has(secKey) ? secKey : null
+  };
+}
+
+/**
+ * Si se elige un MCU largo (1x2u) y en la orientación actual no cabe dentro de las celdas
+ * activas, intenta girarlo automáticamente a una orientación válida o añade el módulo necesario.
+ */
+function asegurarEspacioMcu() {
+  const spec = getMcuSpec();
+  if (spec.celdasLargo <= 1) return;
+
+  const { secondaryKey } = getMcuOccupiedCells();
+  if (secondaryKey) return;
+
+  const rotaciones = [0, 90, 180, 270];
+  for (const rot of rotaciones) {
+    const offsets = { 0: [0, 1], 90: [-1, 0], 180: [0, -1], 270: [1, 0] };
+    const [dx, dy] = offsets[rot];
+    const cand = keyOf(state.mcu.x + dx, state.mcu.y + dy);
+    if (state.cells.has(cand)) {
+      state.mcu.rotation = rot;
+      return;
+    }
+  }
+
+  // Si la cuadrícula es muy pequeña (p. ej. 1x2), añadimos el módulo necesario en dirección opuesta al USB
+  const offsets = { 0: [0, 1], 90: [-1, 0], 180: [0, -1], 270: [1, 0] };
+  const [dx, dy] = offsets[state.mcu.rotation] || [0, 1];
+  state.cells.add(keyOf(state.mcu.x + dx, state.mcu.y + dy));
+}
+
 function loadPreset(type, recordHistory = true) {
   if (recordHistory) saveHistory();
   state.cells.clear();
@@ -68,12 +159,16 @@ function loadPreset(type, recordHistory = true) {
     for (let y = 0; y < 3; y++) {
       for (let x = 0; x < 3; x++) state.cells.add(keyOf(x, y));
     }
-    state.mcu = { x: 1, y: 0, rotation: 0 };
+    state.mcu.x = 1;
+    state.mcu.y = 0;
+    state.mcu.rotation = 0;
   } else if (type === '4x3') {
     for (let y = 0; y < 3; y++) {
       for (let x = 0; x < 4; x++) state.cells.add(keyOf(x, y));
     }
-    state.mcu = { x: 0, y: 0, rotation: 0 };
+    state.mcu.x = 0;
+    state.mcu.y = 0;
+    state.mcu.rotation = 0;
   } else if (type === 'l-pad') {
     const coords = [
       [0, 0], [1, 0], [2, 0],
@@ -82,9 +177,12 @@ function loadPreset(type, recordHistory = true) {
       [0, 3], [1, 3]
     ];
     coords.forEach(([x, y]) => state.cells.add(keyOf(x, y)));
-    state.mcu = { x: 2, y: 0, rotation: 90 };
+    state.mcu.x = 2;
+    state.mcu.y = 0;
+    state.mcu.rotation = 90;
   }
 
+  asegurarEspacioMcu();
   render();
 }
 
@@ -147,12 +245,14 @@ function addModule(x, y) {
 }
 
 function removeModule(x, y) {
-  if (state.mcu.x === x && state.mcu.y === y) {
-    setStatus('No puedes eliminar el hueco del <strong>MCU</strong>. Muévelo primero.');
+  const k = keyOf(x, y);
+  const { anchorKey, secondaryKey } = getMcuOccupiedCells();
+
+  if (k === anchorKey || k === secondaryKey) {
+    setStatus('No puedes eliminar una celda ocupada por el <strong>MCU</strong>. Muévelo primero.');
     return;
   }
 
-  const k = keyOf(x, y);
   if (!state.cells.has(k) || state.cells.size <= 2) return;
 
   const nextCells = new Set(state.cells);
@@ -175,27 +275,19 @@ function expandDirection(dir) {
 
   if (dir === 'up') {
     for (let x = minX; x <= maxX; x++) {
-      if (state.cells.has(keyOf(x, minY))) {
-        state.cells.add(keyOf(x, minY - 1));
-      }
+      if (state.cells.has(keyOf(x, minY))) state.cells.add(keyOf(x, minY - 1));
     }
   } else if (dir === 'down') {
     for (let x = minX; x <= maxX; x++) {
-      if (state.cells.has(keyOf(x, maxY))) {
-        state.cells.add(keyOf(x, maxY + 1));
-      }
+      if (state.cells.has(keyOf(x, maxY))) state.cells.add(keyOf(x, maxY + 1));
     }
   } else if (dir === 'left') {
     for (let y = minY; y <= maxY; y++) {
-      if (state.cells.has(keyOf(minX, y))) {
-        state.cells.add(keyOf(minX - 1, y));
-      }
+      if (state.cells.has(keyOf(minX, y))) state.cells.add(keyOf(minX - 1, y));
     }
   } else if (dir === 'right') {
     for (let y = minY; y <= maxY; y++) {
-      if (state.cells.has(keyOf(maxX, y))) {
-        state.cells.add(keyOf(maxX + 1, y));
-      }
+      if (state.cells.has(keyOf(maxX, y))) state.cells.add(keyOf(maxX + 1, y));
     }
   }
 
@@ -211,6 +303,7 @@ function moveMcuTo(x, y) {
   saveHistory();
   state.mcu.x = x;
   state.mcu.y = y;
+  asegurarEspacioMcu();
 
   if (state.moveMcuMode) {
     toggleMoveMcuMode(false);
@@ -223,9 +316,41 @@ function moveMcuTo(x, y) {
 function setMcuRotation(deg) {
   const normalized = ((deg % 360) + 360) % 360;
   if (state.mcu.rotation === normalized) return;
+
+  const spec = getMcuSpec();
+  if (spec.celdasLargo > 1) {
+    const offsets = { 0: [0, 1], 90: [-1, 0], 180: [0, -1], 270: [1, 0] };
+    const [dx, dy] = offsets[normalized];
+    if (!state.cells.has(keyOf(state.mcu.x + dx, state.mcu.y + dy))) {
+      setStatus(`No hay módulo detrás para alojar el cuerpo de 2u en <strong>${normalized}°</strong>.`);
+      return;
+    }
+  }
+
   saveHistory();
   state.mcu.rotation = normalized;
   setStatus(`Orientación del MCU actualizada a <strong>${normalized}°</strong>.`);
+  render();
+}
+
+function setMcuModel(modelo) {
+  if (!MCU_CATALOG[modelo] || state.mcu.modelo === modelo) return;
+  saveHistory();
+  state.mcu.modelo = modelo;
+  asegurarEspacioMcu();
+  const spec = getMcuSpec();
+  setStatus(`Placa seleccionada: <strong>${spec.nombre}</strong> (${spec.pinesPorLado * 2} pines).`);
+  render();
+}
+
+function setMcuMountType(tipoEncaje) {
+  if (state.mcu.tipoEncaje === tipoEncaje) return;
+  saveHistory();
+  state.mcu.tipoEncaje = tipoEncaje;
+  const desc = tipoEncaje === 'pines'
+    ? 'Encaje a medida con cuna PCB y mini agujeros de 1.30 mm'
+    : 'Hueco plano estándar';
+  setStatus(`Tipo de encaje: <strong>${desc}</strong>.`);
   render();
 }
 
@@ -274,7 +399,9 @@ function serializarDisenoActual() {
     mcu: {
       x: state.mcu.x - bounds.minX,
       y: state.mcu.y - bounds.minY,
-      rotacion: state.mcu.rotation
+      rotacion: state.mcu.rotation,
+      modelo: state.mcu.modelo,
+      tipoEncaje: state.mcu.tipoEncaje
     },
     modulos: modulosNormalizados
   };
@@ -305,11 +432,24 @@ async function handleDescargarParteStl(parte) {
   }
 }
 
+function crearHtmlMiniAgujeros(cantidadPinesPorFila, horizontal) {
+  const holes = Array.from({ length: cantidadPinesPorFila }, () => '<span class="mcu-pin-hole"></span>').join('');
+  return `
+    <div class="mcu-pin-grid ${horizontal ? 'horizontal' : ''}">
+      <div class="mcu-pin-row">${holes}</div>
+      <div class="mcu-pin-row">${holes}</div>
+    </div>
+  `;
+}
+
 function render() {
   if (!dom.gridBoard) return;
 
   const bounds = getBounds();
   const ghosts = getGhostSlots();
+  const spec = getMcuSpec();
+  const { anchorKey, secondaryKey } = getMcuOccupiedCells();
+  const horizontal = state.mcu.rotation === 90 || state.mcu.rotation === 270;
 
   const renderMinX = bounds.minX - 1;
   const renderMaxX = bounds.maxX + 1;
@@ -327,33 +467,54 @@ function render() {
       const k = keyOf(x, y);
 
       if (state.cells.has(k)) {
-        const isMcu = state.mcu.x === x && state.mcu.y === y;
-
-        if (isMcu) {
+        if (k === anchorKey) {
           const mcuEl = document.createElement('div');
           mcuEl.className = 'module-mcu';
           mcuEl.dataset.rotation = String(state.mcu.rotation);
           mcuEl.draggable = true;
-          mcuEl.title = `Microcontrolador (${state.mcu.rotation}°) — Arrastra para mover o haz clic para rotar`;
+          mcuEl.title = `${spec.nombre} (${state.mcu.rotation}°) — Arrastra para mover o haz clic para rotar`;
+
+          const pinesPorCelda = secondaryKey ? Math.ceil(spec.pinesPorLado / 2) : spec.pinesPorLado;
+          const pinHtml = state.mcu.tipoEncaje === 'pines'
+            ? crearHtmlMiniAgujeros(pinesPorCelda, horizontal)
+            : '';
 
           mcuEl.innerHTML = `
             <div class="mcu-usb" title="Puerto USB"></div>
+            ${pinHtml}
             <div class="mcu-chip">
-              <span class="mcu-chip-title">MCU</span>
+              <span class="mcu-chip-title">${spec.nombre.split(' ')[0]}</span>
               <span class="mcu-chip-deg">${state.mcu.rotation}°</span>
             </div>
           `;
 
-          mcuEl.addEventListener('click', () => {
-            setMcuRotation(state.mcu.rotation + 90);
-          });
-
+          mcuEl.addEventListener('click', () => setMcuRotation(state.mcu.rotation + 90));
           mcuEl.addEventListener('dragstart', (e) => {
             e.dataTransfer.setData('text/plain', 'mcu');
             e.dataTransfer.effectAllowed = 'move';
           });
 
           cellWrapper.appendChild(mcuEl);
+        } else if (k === secondaryKey) {
+          const mcuSecEl = document.createElement('div');
+          mcuSecEl.className = 'module-mcu mcu-secondary';
+          mcuSecEl.dataset.rotation = String(state.mcu.rotation);
+          mcuSecEl.title = `Extensión 2u de ${spec.nombre}`;
+
+          const pinesRestantes = Math.floor(spec.pinesPorLado / 2);
+          const pinHtml = state.mcu.tipoEncaje === 'pines'
+            ? crearHtmlMiniAgujeros(pinesRestantes, horizontal)
+            : '';
+
+          mcuSecEl.innerHTML = `
+            ${pinHtml}
+            <div class="mcu-chip">
+              <span class="mcu-chip-title">2u</span>
+              <span class="mcu-chip-deg">${state.mcu.tipoEncaje === 'pines' ? 'PIN' : 'MCU'}</span>
+            </div>
+          `;
+          mcuSecEl.addEventListener('click', () => setMcuRotation(state.mcu.rotation + 90));
+          cellWrapper.appendChild(mcuSecEl);
         } else {
           const keyEl = document.createElement('div');
           keyEl.className = 'module-key';
@@ -402,24 +563,33 @@ function render() {
     }
   }
 
-  updateMetrics(bounds);
+  updateMetrics(bounds, spec, secondaryKey !== null);
 }
 
-function updateMetrics(bounds) {
+function updateMetrics(bounds, spec, ocupaDosCeldas) {
   const widthMm = (bounds.cols * PITCH_MM).toFixed(1);
   const heightMm = (bounds.rows * PITCH_MM).toFixed(1);
+  const celdasMcuCount = ocupaDosCeldas ? 2 : 1;
+  const teclasReales = Math.max(0, state.cells.size - celdasMcuCount);
 
   if (dom.dimWidthLabel) dom.dimWidthLabel.textContent = `${bounds.cols}u (${widthMm} mm)`;
   if (dom.dimHeightLabel) dom.dimHeightLabel.textContent = `${bounds.rows}u (${heightMm} mm)`;
 
   if (dom.statGrid) dom.statGrid.textContent = `${bounds.rows} × ${bounds.cols}`;
-  if (dom.statModules) dom.statModules.textContent = `${state.cells.size} uds`;
+  if (dom.statModules) dom.statModules.textContent = `${state.cells.size}u (${teclasReales} teclas)`;
   if (dom.statWidth) dom.statWidth.textContent = `${widthMm} mm`;
   if (dom.statHeight) dom.statHeight.textContent = `${heightMm} mm`;
 
   const relX = state.mcu.x - bounds.minX;
   const relY = state.mcu.y - bounds.minY;
   if (dom.mcuCoords) dom.mcuCoords.textContent = `X:${relX} Y:${relY}`;
+
+  if (dom.selectMcuModel) dom.selectMcuModel.value = state.mcu.modelo;
+  if (dom.mcuSpecInfo) dom.mcuSpecInfo.textContent = `PCB: ${spec.pcbLabel}`;
+
+  dom.mountCards.forEach((card) => {
+    card.classList.toggle('active', card.dataset.mount === state.mcu.tipoEncaje);
+  });
 
   dom.rotButtons.forEach((btn) => {
     const deg = Number(btn.dataset.deg);
@@ -434,6 +604,14 @@ function init() {
 
   dom.rotButtons.forEach((btn) => {
     btn.addEventListener('click', () => setMcuRotation(Number(btn.dataset.deg)));
+  });
+
+  dom.selectMcuModel?.addEventListener('change', (e) => {
+    setMcuModel(e.target.value);
+  });
+
+  dom.mountCards.forEach((card) => {
+    card.addEventListener('click', () => setMcuMountType(card.dataset.mount));
   });
 
   dom.btnRotateStep?.addEventListener('click', () => {
@@ -458,7 +636,7 @@ function init() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) {
+    if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && document.activeElement?.tagName !== 'SELECT') {
       setMcuRotation(state.mcu.rotation + 90);
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();

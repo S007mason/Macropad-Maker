@@ -15,7 +15,7 @@
     <header class="topbar">
       <div class="brand">
         <span class="brand-badge">CAD 2D</span>
-        <h1>MACROCAD <span class="muted">v0.1</span></h1>
+        <h1>MACROCAD <span class="muted">v0.2</span></h1>
       </div>
 
       <div class="topbar-actions">
@@ -32,7 +32,7 @@
           Reiniciar
         </button>
         <div class="divider-v"></div>
-        <button type="button" id="btn-download-malla" class="btn btn-primary" title="Descargar placa superior con huecos para switches">
+        <button type="button" id="btn-download-malla" class="btn btn-primary" title="Descargar placa superior con huecos">
           ⬇ STL Malla
         </button>
         <button type="button" id="btn-download-base" class="btn btn-secondary" title="Descargar base de 2 cm con desnivel de encaje">
@@ -92,8 +92,8 @@
               <span class="metric-value mono" id="stat-grid">3 × 3</span>
             </div>
             <div class="metric-card">
-              <span class="metric-label">Módulos</span>
-              <span class="metric-value mono" id="stat-modules">9 uds</span>
+              <span class="metric-label">Módulos / Teclas</span>
+              <span class="metric-value mono" id="stat-modules">9u (8 teclas)</span>
             </div>
             <div class="metric-card">
               <span class="metric-label">Ancho (X)</span>
@@ -133,11 +133,38 @@
           </div>
         </div>
 
-        <!-- Controles del Microcontrolador -->
+        <!-- Configuración del Microcontrolador -->
         <div class="panel-section">
           <div class="section-header">
             <h2>Microcontrolador (MCU)</h2>
             <span class="tag tag-mcu mono" id="mcu-coords">X:1 Y:0</span>
+          </div>
+
+          <!-- Selector de placa MCU -->
+          <div class="field-group">
+            <label for="select-mcu-model" class="control-label">Modelo de placa</label>
+            <select id="select-mcu-model" class="cad-select">
+              <option value="xiao-rp2040">Seeed XIAO RP2040 (1u · 2×7 pines)</option>
+              <option value="rp2040-zero">RP2040-Zero (1×2u · 2×9 pines)</option>
+              <option value="pro-micro">Pro Micro ATmega32U4 (1×2u · 2×12 pines)</option>
+              <option value="nice-nano">Nice!Nano v2 Wireless (1×2u · 2×12 pines)</option>
+            </select>
+            <span class="spec-caption mono" id="mcu-spec-info">PCB: 17.8×17.5 mm · Paso 2.54 mm</span>
+          </div>
+
+          <!-- Selector de tipo de encaje -->
+          <div class="field-group">
+            <span class="control-label">Tipo de encaje en malla</span>
+            <div class="mount-options" role="group" aria-label="Tipo de encaje del microcontrolador">
+              <button type="button" class="mount-card active" data-mount="plano">
+                <span class="mount-title">Hueco plano</span>
+                <small>Apertura libre estándar</small>
+              </button>
+              <button type="button" class="mount-card" data-mount="pines">
+                <span class="mount-title">Con mini agujeros</span>
+                <small>Cuna PCB + pines 2.54 mm</small>
+              </button>
+            </div>
           </div>
 
           <button type="button" id="btn-move-mcu" class="btn btn-toggle full-width">
@@ -163,8 +190,8 @@
         <div class="panel-section legend-section">
           <h2>Leyenda</h2>
           <ul class="legend-list">
-            <li><span class="swatch swatch-key"></span> Módulo interruptor (1u)</li>
-            <li><span class="swatch swatch-mcu"></span> Hueco microcontrolador + USB</li>
+            <li><span class="swatch swatch-key"></span> Módulo interruptor (14.2 mm)</li>
+            <li><span class="swatch swatch-mcu"></span> Alojamiento MCU + puerto USB</li>
             <li><span class="swatch swatch-ghost"></span> Expansión puntual (+1u)</li>
           </ul>
         </div>

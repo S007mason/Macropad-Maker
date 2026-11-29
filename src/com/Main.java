@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
 public class Main {
 
     private static final int PUERTO = 8080;
-    private static final Path CARPETA_PUBLIC = Paths.get("public").toAbsolutePath().normalize();
+    private static final Path CARPETA_PUBLIC = resolverCarpetaPublic();
 
     public static void main(String[] args) throws IOException {
         StlGeneratorService stlService = new StlGeneratorService();
@@ -54,7 +54,9 @@ public class Main {
                     ? stlService.generarBaseStl(diseno)
                     : stlService.generarMallaStl(diseno);
 
-            String sufijo = esBase ? "_base.stl" : "_malla.stl";
+            String sufijo = esBase
+                    ? "_base.stl"
+                    : "_malla_" + diseno.mcuModelo() + "_" + diseno.tipoEncaje() + ".stl";
             String nombreArchivo = "macropad_" + diseno.modulos().size() + "u" + sufijo;
 
             Headers headers = exchange.getResponseHeaders();
@@ -67,11 +69,71 @@ public class Main {
             }
         });
 
+        // Servidor de archivos estáticos para la carpeta public/
         server.createContext("/", Main::servirArchivoEstatico);
 
         server.setExecutor(null);
         server.start();
         System.out.println("Servidor MACROCAD 2D iniciado en http://localhost:" + PUERTO);
+        System.out.println("Sirviendo archivos desde: " + CARPETA_PUBLIC);
+    }
+
+    private static Path resolverCarpetaPublic() {
+        Path[] candidatas = new Path[]{
+                Paths.get("public"),
+                Paths.get("..", "public"),
+                Paths.get("..", "..", "public")
+        };
+
+        for (Path ruta : candidatas) {
+            Path normalizada = ruta.toAbsolutePath().normalize();
+            if (Files.isDirectory(normalizada)) {
+                return normalizada;
+            }
+        }
+        return Paths.get("public").toAbsolutePath().normalize();
+    }
+
+    private static void servirArchivoEstatico(HttpExchange exchange) throws IOException {
+        String rutaSolicitada = exchange.getRequestURI().getPath();
+
+        // Evitar doble prefijo si alguien accede a /public/index.html
+        if (rutaSolicitada.startsWith("/public/")) {
+            rutaSolicitada = rutaSolicitada.substring("/public".length());
+        }
+
+        if ("/".equals(rutaSolicitada) || rutaSolicitada.isEmpty()) {
+            rutaSolicitada = "/index.html";
+        }
+
+        Path archivo = CARPETA_PUBLIC.resolve(rutaSolicitada.substring(1)).normalize();
+
+        // Respaldo por si index.html está guardado dentro de public/html/
+        if (!Files.exists(archivo) && "/index.html".equals(rutaSolicitada)) {
+            Path alternativo = CARPETA_PUBLIC.resolve("html").resolve("index.html").normalize();
+            if (Files.exists(alternativo)) {
+                archivo = alternativo;
+            }
+        }
+
+        if (!archivo.startsWith(CARPETA_PUBLIC) || !Files.exists(archivo) || Files.isDirectory(archivo)) {
+            System.err.println("[404] Petición: " + rutaSolicitada + " -> Buscado en: " + archivo);
+            byte[] notFound = "404 - Recurso no encontrado".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(404, notFound.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(notFound);
+            }
+            return;
+        }
+
+        String contentType = detectarContentType(archivo.toString());
+        byte[] contenido = Files.readAllBytes(archivo);
+
+        exchange.getResponseHeaders().set("Content-Type", contentType);
+        exchange.sendResponseHeaders(200, contenido.length);
+        try (OutputStream os = exchange.getResponseBody()) {
+            os.write(contenido);
+        }
     }
 
     private static DisenoMacropad parsearDisenoJson(String json) {
@@ -81,6 +143,8 @@ public class Main {
         int mcuX = 1;
         int mcuY = 0;
         int mcuRotacion = 0;
+        String mcuModelo = "xiao-rp2040";
+        String tipoEncaje = "plano";
 
         Matcher mcuBlock = Pattern.compile("\"mcu\"\\s*:\\s*\\{([^}]*)\\}").matcher(json);
         if (mcuBlock.find()) {
@@ -88,6 +152,8 @@ public class Main {
             mcuX = extraerEntero(mcuStr, "\"x\"\\s*:\\s*(-?\\d+)", 1);
             mcuY = extraerEntero(mcuStr, "\"y\"\\s*:\\s*(-?\\d+)", 0);
             mcuRotacion = extraerEntero(mcuStr, "\"rotacion\"\\s*:\\s*(\\d+)", 0);
+            mcuModelo = extraerTexto(mcuStr, "\"modelo\"\\s*:\\s*\"([^\"]+)\"", "xiao-rp2040");
+            tipoEncaje = extraerTexto(mcuStr, "\"tipoEncaje\"\\s*:\\s*\"([^\"]+)\"", "plano");
         }
 
         List<ModuloCoord> modulos = new ArrayList<>();
@@ -111,7 +177,7 @@ public class Main {
             }
         }
 
-        return new DisenoMacropad(filas, columnas, mcuX, mcuY, mcuRotacion, modulos);
+        return new DisenoMacropad(filas, columnas, mcuX, mcuY, mcuRotacion, mcuModelo, tipoEncaje, modulos);
     }
 
     private static int extraerEntero(String texto, String regex, int valorPorDefecto) {
@@ -119,31 +185,9 @@ public class Main {
         return m.find() ? Integer.parseInt(m.group(1)) : valorPorDefecto;
     }
 
-    private static void servirArchivoEstatico(HttpExchange exchange) throws IOException {
-        String rutaSolicitada = exchange.getRequestURI().getPath();
-        if ("/".equals(rutaSolicitada)) {
-            rutaSolicitada = "/index.html";
-        }
-
-        Path archivo = CARPETA_PUBLIC.resolve(rutaSolicitada.substring(1)).normalize();
-
-        if (!archivo.startsWith(CARPETA_PUBLIC) || !Files.exists(archivo) || Files.isDirectory(archivo)) {
-            byte[] notFound = "404 - Recurso no encontrado".getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(404, notFound.length);
-            try (OutputStream os = exchange.getResponseBody()) {
-                os.write(notFound);
-            }
-            return;
-        }
-
-        String contentType = detectarContentType(archivo.toString());
-        byte[] contenido = Files.readAllBytes(archivo);
-
-        exchange.getResponseHeaders().set("Content-Type", contentType);
-        exchange.sendResponseHeaders(200, contenido.length);
-        try (OutputStream os = exchange.getResponseBody()) {
-            os.write(contenido);
-        }
+    private static String extraerTexto(String texto, String regex, String valorPorDefecto) {
+        Matcher m = Pattern.compile(regex).matcher(texto);
+        return m.find() ? m.group(1) : valorPorDefecto;
     }
 
     private static void agregarCabecerasCors(Headers headers) {

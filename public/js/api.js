@@ -6,7 +6,7 @@ const MacropadAPI = (() => {
 
   /**
    * Solicita al servidor Java el archivo .stl de la parte indicada ('malla' o 'base')
-   * @param {Object} disenoMacropad - Datos de celdas, MCU y dimensiones
+   * @param {Object} disenoMacropad - Datos de celdas, modelo/encaje MCU y dimensiones
    * @param {'malla'|'base'} parte - Pieza a generar
    * @returns {Promise<string>} Nombre del archivo descargado
    */
