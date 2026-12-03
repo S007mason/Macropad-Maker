@@ -15,7 +15,7 @@
     <header class="topbar">
       <div class="brand">
         <span class="brand-badge">CAD 2D</span>
-        <h1>MACROCAD <span class="muted">v0.2</span></h1>
+        <h1>MACROCAD <span class="muted">v0.3</span></h1>
       </div>
 
       <div class="topbar-actions">
@@ -32,8 +32,8 @@
           Reiniciar
         </button>
         <div class="divider-v"></div>
-        <button type="button" id="btn-download-malla" class="btn btn-primary" title="Descargar placa superior con huecos">
-          ⬇ STL Malla
+        <button type="button" id="btn-download-malla" class="btn btn-primary" title="Descargar placa superior (Malla o PCB Custom con pistas de cobre)">
+          ⬇ STL Placa / PCB
         </button>
         <button type="button" id="btn-download-base" class="btn btn-secondary" title="Descargar base de 2 cm con desnivel de encaje">
           ⬇ STL Base
@@ -106,6 +106,38 @@
           </div>
         </div>
 
+        <!-- Tipo de Placa Base de Switches -->
+        <div class="panel-section">
+          <div class="section-header">
+            <h2>Placa de Switches</h2>
+            <span class="tag tag-copper mono" id="plate-mode-tag">MALLA</span>
+          </div>
+
+          <div class="plate-options" role="group" aria-label="Tipo de placa superior">
+            <button type="button" class="mount-card active" data-plate="malla">
+              <span class="mount-title">Malla estándar</span>
+              <small>Huecos abiertos 14.2 mm</small>
+            </button>
+            <button type="button" class="mount-card copper-mode" data-plate="pcb-cobre-arriba">
+              <span class="mount-title">PCB Cobre Arriba</span>
+              <small>Pistas en cara superior (apoyo)</small>
+            </button>
+            <button type="button" class="mount-card copper-mode" data-plate="pcb-cobre-abajo">
+              <span class="mount-title">PCB Cobre Abajo</span>
+              <small>Pistas en cara inferior</small>
+            </button>
+          </div>
+
+          <div class="pcb-pinout-box" id="pcb-pinout-box" hidden>
+            <div class="pinout-header">
+              <span id="pcb-box-title">ENRUTADO COBRE ARRIBA (-0.80 mm)</span>
+            </div>
+            <p class="pinout-line mono" id="pinout-cols">COL: D0, D1, D2</p>
+            <p class="pinout-line mono" id="pinout-rows">ROW: D10, D9, D8</p>
+            <small class="pinout-note" id="pinout-note">Pega el papel de cobre en la cara superior, recorta el sobrante y apoya los switches encima.</small>
+          </div>
+        </div>
+
         <!-- Expansión en las 4 direcciones -->
         <div class="panel-section">
           <div class="section-header">
@@ -140,21 +172,20 @@
             <span class="tag tag-mcu mono" id="mcu-coords">X:1 Y:0</span>
           </div>
 
-          <!-- Selector de placa MCU -->
           <div class="field-group">
-            <label for="select-mcu-model" class="control-label">Modelo de placa</label>
+            <label for="select-mcu-model" class="control-label">Placa ESP / Arduino</label>
             <select id="select-mcu-model" class="cad-select">
-              <option value="xiao-rp2040">Seeed XIAO RP2040 (1u · 2×7 pines)</option>
-              <option value="rp2040-zero">RP2040-Zero (1×2u · 2×9 pines)</option>
-              <option value="pro-micro">Pro Micro ATmega32U4 (1×2u · 2×12 pines)</option>
-              <option value="nice-nano">Nice!Nano v2 Wireless (1×2u · 2×12 pines)</option>
+              <option value="xiao-esp32c3">Seeed XIAO ESP32-C3 / RP2040 (1u · 2×7)</option>
+              <option value="esp32-s3-zero">ESP32-S3 Zero / RP2040-Zero (1×2u · 2×9)</option>
+              <option value="arduino-pro-micro">Arduino Pro Micro ATmega32U4 (1×2u · 2×12)</option>
+              <option value="arduino-nano">Arduino Nano / Nano ESP32 (1×3u · 2×15)</option>
+              <option value="nice-nano">Nice!Nano v2 Wireless (1×2u · 2×12)</option>
             </select>
             <span class="spec-caption mono" id="mcu-spec-info">PCB: 17.8×17.5 mm · Paso 2.54 mm</span>
           </div>
 
-          <!-- Selector de tipo de encaje -->
           <div class="field-group">
-            <span class="control-label">Tipo de encaje en malla</span>
+            <span class="control-label">Tipo de encaje MCU</span>
             <div class="mount-options" role="group" aria-label="Tipo de encaje del microcontrolador">
               <button type="button" class="mount-card active" data-mount="plano">
                 <span class="mount-title">Hueco plano</span>
@@ -190,7 +221,8 @@
         <div class="panel-section legend-section">
           <h2>Leyenda</h2>
           <ul class="legend-list">
-            <li><span class="swatch swatch-key"></span> Módulo interruptor (14.2 mm)</li>
+            <li><span class="swatch swatch-key"></span> Módulo interruptor (MX 3/5-pin)</li>
+            <li><span class="swatch swatch-copper"></span> Pista de cobre rebajada (-0.8 mm)</li>
             <li><span class="swatch swatch-mcu"></span> Alojamiento MCU + puerto USB</li>
             <li><span class="swatch swatch-ghost"></span> Expansión puntual (+1u)</li>
           </ul>

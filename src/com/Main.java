@@ -9,6 +9,7 @@ import com.sun.net.httpserver.HttpServer;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.BindException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -16,8 +17,11 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 public class Main {
 
@@ -27,9 +31,14 @@ public class Main {
     public static void main(String[] args) throws IOException {
         StlGeneratorService stlService = new StlGeneratorService();
 
-        HttpServer server = HttpServer.create(new InetSocketAddress(PUERTO), 0);
+        HttpServer server;
+        try {
+            server = HttpServer.create(new InetSocketAddress(PUERTO), 0);
+        } catch (BindException e) {
+            System.err.println("ERROR: El puerto " + PUERTO + " ya está ocupado. Detén la ejecución anterior en VS Code.");
+            return;
+        }
 
-        // Endpoint API: devuelve el STL de la Malla o de la Base con desnivel
         server.createContext("/api/macropad/stl", exchange -> {
             agregarCabecerasCors(exchange.getResponseHeaders());
 
@@ -47,16 +56,22 @@ public class Main {
             boolean esBase = query != null && query.contains("parte=base");
 
             String payloadJson = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            System.out.println("[API /api/macropad/stl] Parte=" + (esBase ? "BASE" : "MALLA") + " | Diseño: " + payloadJson);
+            System.out.println("[API /api/macropad/stl] Parte=" + (esBase ? "BASE" : "SUPERIOR") + " | Diseño: " + payloadJson);
 
             DisenoMacropad diseno = parsearDisenoJson(payloadJson);
             byte[] stlBytes = esBase
                     ? stlService.generarBaseStl(diseno)
                     : stlService.generarMallaStl(diseno);
 
+            String placaNorm = diseno.tipoPlaca().toLowerCase(Locale.ROOT);
+            String prefijoPlaca = switch (placaNorm) {
+                case "pcb-cobre-arriba", "pcb-custom" -> "_pcb_cobre_arriba_";
+                case "pcb-cobre-abajo"                -> "_pcb_cobre_abajo_";
+                default                               -> "_malla_";
+            };
             String sufijo = esBase
                     ? "_base.stl"
-                    : "_malla_" + diseno.mcuModelo() + "_" + diseno.tipoEncaje() + ".stl";
+                    : prefijoPlaca + diseno.mcuModelo() + ".stl";
             String nombreArchivo = "macropad_" + diseno.modulos().size() + "u" + sufijo;
 
             Headers headers = exchange.getResponseHeaders();
@@ -69,13 +84,12 @@ public class Main {
             }
         });
 
-        // Servidor de archivos estáticos para la carpeta public/
         server.createContext("/", Main::servirArchivoEstatico);
 
         server.setExecutor(null);
         server.start();
-        System.out.println("Servidor MACROCAD 2D iniciado en http://localhost:" + PUERTO);
-        System.out.println("Sirviendo archivos desde: " + CARPETA_PUBLIC);
+        System.out.println("Servidor MACROCAD 2D activo en: http://localhost:" + PUERTO + "/");
+        System.out.println("Carpeta public: " + CARPETA_PUBLIC);
     }
 
     private static Path resolverCarpetaPublic() {
@@ -97,27 +111,31 @@ public class Main {
     private static void servirArchivoEstatico(HttpExchange exchange) throws IOException {
         String rutaSolicitada = exchange.getRequestURI().getPath();
 
-        // Evitar doble prefijo si alguien accede a /public/index.html
         if (rutaSolicitada.startsWith("/public/")) {
             rutaSolicitada = rutaSolicitada.substring("/public".length());
         }
-
         if ("/".equals(rutaSolicitada) || rutaSolicitada.isEmpty()) {
             rutaSolicitada = "/index.html";
         }
 
-        Path archivo = CARPETA_PUBLIC.resolve(rutaSolicitada.substring(1)).normalize();
+        String relativa = rutaSolicitada.startsWith("/") ? rutaSolicitada.substring(1) : rutaSolicitada;
+        Path archivo = CARPETA_PUBLIC.resolve(relativa).normalize();
 
-        // Respaldo por si index.html está guardado dentro de public/html/
-        if (!Files.exists(archivo) && "/index.html".equals(rutaSolicitada)) {
-            Path alternativo = CARPETA_PUBLIC.resolve("html").resolve("index.html").normalize();
-            if (Files.exists(alternativo)) {
-                archivo = alternativo;
+        if ((!archivo.startsWith(CARPETA_PUBLIC) || !Files.exists(archivo) || Files.isDirectory(archivo))
+                && Files.isDirectory(CARPETA_PUBLIC)) {
+            String nombreBuscado = Paths.get(relativa).getFileName().toString();
+            try (Stream<Path> walk = Files.walk(CARPETA_PUBLIC)) {
+                Optional<Path> encontrado = walk
+                        .filter(Files::isRegularFile)
+                        .filter(p -> p.getFileName().toString().equalsIgnoreCase(nombreBuscado))
+                        .findFirst();
+                if (encontrado.isPresent()) {
+                    archivo = encontrado.get();
+                }
             }
         }
 
         if (!archivo.startsWith(CARPETA_PUBLIC) || !Files.exists(archivo) || Files.isDirectory(archivo)) {
-            System.err.println("[404] Petición: " + rutaSolicitada + " -> Buscado en: " + archivo);
             byte[] notFound = "404 - Recurso no encontrado".getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(404, notFound.length);
             try (OutputStream os = exchange.getResponseBody()) {
@@ -139,11 +157,12 @@ public class Main {
     private static DisenoMacropad parsearDisenoJson(String json) {
         int filas = extraerEntero(json, "\"filas\"\\s*:\\s*(\\d+)", 3);
         int columnas = extraerEntero(json, "\"columnas\"\\s*:\\s*(\\d+)", 3);
+        String tipoPlaca = extraerTexto(json, "\"tipoPlaca\"\\s*:\\s*\"([^\"]+)\"", "malla");
 
         int mcuX = 1;
         int mcuY = 0;
         int mcuRotacion = 0;
-        String mcuModelo = "xiao-rp2040";
+        String mcuModelo = "xiao-esp32c3";
         String tipoEncaje = "plano";
 
         Matcher mcuBlock = Pattern.compile("\"mcu\"\\s*:\\s*\\{([^}]*)\\}").matcher(json);
@@ -152,7 +171,7 @@ public class Main {
             mcuX = extraerEntero(mcuStr, "\"x\"\\s*:\\s*(-?\\d+)", 1);
             mcuY = extraerEntero(mcuStr, "\"y\"\\s*:\\s*(-?\\d+)", 0);
             mcuRotacion = extraerEntero(mcuStr, "\"rotacion\"\\s*:\\s*(\\d+)", 0);
-            mcuModelo = extraerTexto(mcuStr, "\"modelo\"\\s*:\\s*\"([^\"]+)\"", "xiao-rp2040");
+            mcuModelo = extraerTexto(mcuStr, "\"modelo\"\\s*:\\s*\"([^\"]+)\"", "xiao-esp32c3");
             tipoEncaje = extraerTexto(mcuStr, "\"tipoEncaje\"\\s*:\\s*\"([^\"]+)\"", "plano");
         }
 
@@ -177,7 +196,7 @@ public class Main {
             }
         }
 
-        return new DisenoMacropad(filas, columnas, mcuX, mcuY, mcuRotacion, mcuModelo, tipoEncaje, modulos);
+        return new DisenoMacropad(filas, columnas, mcuX, mcuY, mcuRotacion, mcuModelo, tipoEncaje, tipoPlaca, modulos);
     }
 
     private static int extraerEntero(String texto, String regex, int valorPorDefecto) {
