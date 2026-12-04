@@ -21,32 +21,35 @@ public class StlGeneratorService {
     public static final double HUECO_SWITCH_REAL_MM = HUECO_SWITCH_NOMINAL_MM + TOLERANCIA_SWITCH_FDM_MM;
 
     // Dimensiones de la MALLA / PCB CUSTOM (placa superior)
-    public static final double ALTURA_MALLA_MM = 5.00;             // Grosor total de la placa superior
+    public static final double ALTURA_MALLA_MM = 5.00;             // Altura total máxima (base + relieve pista)
     public static final double ALTURA_BASE_USB_MALLA_MM = 1.60;    // Hueco plano: base bajo USB
     public static final double ALTURA_CAMA_PINES_MM = 1.80;        // Zócalo MCU: grosor suelo con mini agujeros
-    public static final double PROFUNDIDAD_PISTA_COBRE_MM = 0.80;  // Rebaje (0.80 mm) para cinta de cobre adhesiva
+    public static final double ALTURA_RELIEVE_PISTA_MM = 0.80;     // Altura que sobresale el camino ("la subida")
+    public static final double ALTURA_CUERPO_PCB_MM = ALTURA_MALLA_MM - ALTURA_RELIEVE_PISTA_MM; // 4.20 mm
+    public static final double MARGEN_BORDE_PLACA_MM = 1.10;       // Margen exterior libre de relieve
 
     // Huella genérica de switches MX (3 y 5 pines) calibrada para FDM
-    public static final double SWITCH_STEM_HOLE_MM = 4.20;         // Agujero central vástago (4.0 mm nominal)
+    public static final double SWITCH_STEM_HOLE_MM = 4.20;         // Agujero central vástago
     public static final double SWITCH_PEG_OFFSET_X_MM = 5.08;      // Pines plásticos laterales (5-pin)
-    public static final double SWITCH_PEG_HOLE_MM = 1.90;          // Agujero alineación (1.7 mm nominal)
+    public static final double SWITCH_PEG_HOLE_MM = 1.90;          // Agujero alineación
     public static final double SWITCH_PIN1_X_MM = -3.81;           // Patilla metálica 1 (Columna)
     public static final double SWITCH_PIN1_Y_MM = 2.54;
     public static final double SWITCH_PIN2_X_MM = 2.54;            // Patilla metálica 2 (Fila)
     public static final double SWITCH_PIN2_Y_MM = 5.08;
     public static final double SWITCH_PIN_HOLE_MM = 1.70;          // Agujero pasante patilla metálica
-    public static final double PAD_COBRE_SWITCH_MM = 3.00;         // Pad rebajado para soldar/pegar cobre
-    public static final double ANCHO_PISTA_COBRE_MM = 1.20;        // Ancho del canal de cinta de cobre
-    public static final double PARED_AISLANTE_MIN_MM = 1.10;       // Pared sólida mínima entre pistas distintas
-    public static final double PASO_CARRIL_PISTA_MM = ANCHO_PISTA_COBRE_MM + PARED_AISLANTE_MIN_MM; // 2.30 mm
+    public static final double PAD_COBRE_SWITCH_MM = 2.90;         // Terminal elevado alrededor del agujero switch
+    public static final double PAD_PUENTE_MM = 2.30;               // Terminal elevado a cada lado de un puente (O O)
+    public static final double ANCHO_PISTA_COBRE_MM = 1.15;        // Ancho del camino que sobresale
+    public static final double SEPARACION_MIN_PISTAS_MM = 1.05;    // Valle plano aislante entre caminos distintos
+    public static final double PASO_CARRIL_PISTA_MM = ANCHO_PISTA_COBRE_MM + SEPARACION_MIN_PISTAS_MM; // 2.20 mm
 
-    // Cotas estándar de pines DIP y tolerancias FDM para el zócalo del MCU
+    // Cotas estándar de pines DIP y tolerancias FDM para el MCU
     public static final double PASO_PINES_MM = 2.54;               // 0.1" estándar
     public static final double SEPARACION_FILAS_PINES_MM = 15.24;  // 0.6" estándar entre hileras
     public static final double TAMANO_MINI_AGUJERO_MM = 1.30;      // Agujero pasante calibrado para pin 0.64 mm
-    public static final double PAD_COBRE_MCU_MM = 2.10;            // Pad rebajado en cada pin del MCU
-    public static final double TOLERANCIA_PCB_FDM_MM = 0.25;       // Holgura lateral para encajar la PCB
-    public static final double ANCHO_CANAL_USB_MM = 9.60;          // Paso para conector USB-C / Micro-USB
+    public static final double PAD_COBRE_MCU_MM = 1.95;            // Terminal elevado alrededor del pin MCU usado
+    public static final double TOLERANCIA_PCB_FDM_MM = 0.25;
+    public static final double ANCHO_CANAL_USB_MM = 9.60;
 
     // Dimensiones de la BASE (caja inferior de 2 cm con desnivel de encaje)
     public static final double ALTURA_BASE_TOTAL_MM = 20.00;
@@ -70,15 +73,20 @@ public class StlGeneratorService {
             List<ModuloCoord> modulos
     ) {}
 
+    private record PinSpec(String nombre, boolean esGpioUtil) {}
+
     private record SpecMcu(
             String id,
             double anchoPcbMm,
             double largoPcbMm,
-            int pinesPorLado,
             int celdasLargo,
-            int[] pinesColIzq,
-            int[] pinesRowDer
-    ) {}
+            List<PinSpec> bancoIzq,
+            List<PinSpec> bancoDer
+    ) {
+        int pinesPorLado() {
+            return bancoIzq.size();
+        }
+    }
 
     private record Rect2D(double x0, double y0, double x1, double y1) {
         boolean contiene(double x, double y) {
@@ -86,36 +94,141 @@ public class StlGeneratorService {
         }
     }
 
-    private record NetRect(int netId, double x0, double y0, double x1, double y1, boolean esColumna) {
+    private record NetRect(int netId, double x0, double y0, double x1, double y1) {
         boolean contiene(double x, double y) {
             return x > x0 && x < x1 && y > y0 && y < y1;
         }
     }
 
+    /**
+     * Pinouts físicos reales (ordenados desde el conector USB hacia abajo en rotación 0°).
+     */
     private static SpecMcu obtenerSpecMcu(String modelo) {
-        if (modelo == null) {
-            return specXiaoEsp32();
-        }
+        if (modelo == null) return specXiaoEsp32();
         return switch (modelo.toLowerCase(Locale.ROOT)) {
             case "esp32-s3-zero", "rp2040-zero" -> new SpecMcu(
-                    "esp32-s3-zero", 18.00, 23.50, 9, 2,
-                    new int[]{3, 4, 5, 6, 7, 8},
-                    new int[]{0, 1, 2, 3, 4, 5, 6, 7, 8}
+                    "esp32-s3-zero", 18.00, 23.50, 2,
+                    List.of(
+                            new PinSpec("5V", false),
+                            new PinSpec("GND", false),
+                            new PinSpec("3V3", false),
+                            new PinSpec("GP1", true),
+                            new PinSpec("GP2", true),
+                            new PinSpec("GP3", true),
+                            new PinSpec("GP4", true),
+                            new PinSpec("GP5", true),
+                            new PinSpec("GP6", true)
+                    ),
+                    List.of(
+                            new PinSpec("GP43/TX", true),
+                            new PinSpec("GP44/RX", true),
+                            new PinSpec("GP13", true),
+                            new PinSpec("GP12", true),
+                            new PinSpec("GP11", true),
+                            new PinSpec("GP10", true),
+                            new PinSpec("GP9", true),
+                            new PinSpec("GP8", true),
+                            new PinSpec("GP7", true)
+                    )
             );
             case "arduino-pro-micro", "pro-micro" -> new SpecMcu(
-                    "arduino-pro-micro", 18.00, 33.00, 12, 2,
-                    new int[]{4, 5, 6, 7, 8, 9, 10, 11},
-                    new int[]{4, 5, 6, 7, 8, 9, 10, 11}
+                    "arduino-pro-micro", 18.00, 33.00, 2,
+                    List.of(
+                            new PinSpec("D1/TX", true),
+                            new PinSpec("D0/RX", true),
+                            new PinSpec("GND", false),
+                            new PinSpec("GND", false),
+                            new PinSpec("D2", true),
+                            new PinSpec("D3", true),
+                            new PinSpec("D4", true),
+                            new PinSpec("D5", true),
+                            new PinSpec("D6", true),
+                            new PinSpec("D7", true),
+                            new PinSpec("D8", true),
+                            new PinSpec("D9", true)
+                    ),
+                    List.of(
+                            new PinSpec("RAW", false),
+                            new PinSpec("GND", false),
+                            new PinSpec("RST", false),
+                            new PinSpec("VCC", false),
+                            new PinSpec("A3/D21", true),
+                            new PinSpec("A2/D20", true),
+                            new PinSpec("A1/D19", true),
+                            new PinSpec("A0/D18", true),
+                            new PinSpec("D15", true),
+                            new PinSpec("D14", true),
+                            new PinSpec("D16", true),
+                            new PinSpec("D10", true)
+                    )
             );
             case "arduino-nano" -> new SpecMcu(
-                    "arduino-nano", 18.00, 43.20, 15, 3,
-                    new int[]{4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14},
-                    new int[]{6, 7, 8, 9, 10, 11, 14}
+                    "arduino-nano", 18.00, 43.20, 3,
+                    List.of(
+                            new PinSpec("D1/TX", true),
+                            new PinSpec("D0/RX", true),
+                            new PinSpec("RST", false),
+                            new PinSpec("GND", false),
+                            new PinSpec("D2", true),
+                            new PinSpec("D3", true),
+                            new PinSpec("D4", true),
+                            new PinSpec("D5", true),
+                            new PinSpec("D6", true),
+                            new PinSpec("D7", true),
+                            new PinSpec("D8", true),
+                            new PinSpec("D9", true),
+                            new PinSpec("D10", true),
+                            new PinSpec("D11", true),
+                            new PinSpec("D12", true)
+                    ),
+                    List.of(
+                            new PinSpec("VIN", false),
+                            new PinSpec("GND", false),
+                            new PinSpec("RST", false),
+                            new PinSpec("5V", false),
+                            new PinSpec("A7(ADC)", false),
+                            new PinSpec("A6(ADC)", false),
+                            new PinSpec("A5/D19", true),
+                            new PinSpec("A4/D18", true),
+                            new PinSpec("A3/D17", true),
+                            new PinSpec("A2/D16", true),
+                            new PinSpec("A1/D15", true),
+                            new PinSpec("A0/D14", true),
+                            new PinSpec("AREF", false),
+                            new PinSpec("3V3", false),
+                            new PinSpec("D13", true)
+                    )
             );
             case "nice-nano" -> new SpecMcu(
-                    "nice-nano", 18.00, 33.00, 12, 2,
-                    new int[]{4, 5, 6, 7, 8, 9, 10, 11},
-                    new int[]{4, 5, 6, 7, 8, 9, 10, 11}
+                    "nice-nano", 18.00, 33.00, 2,
+                    List.of(
+                            new PinSpec("P0.06", true),
+                            new PinSpec("P0.08", true),
+                            new PinSpec("GND", false),
+                            new PinSpec("GND", false),
+                            new PinSpec("P0.17", true),
+                            new PinSpec("P0.20", true),
+                            new PinSpec("P0.22", true),
+                            new PinSpec("P0.24", true),
+                            new PinSpec("P1.00", true),
+                            new PinSpec("P0.11", true),
+                            new PinSpec("P1.04", true),
+                            new PinSpec("P1.06", true)
+                    ),
+                    List.of(
+                            new PinSpec("B+/RAW", false),
+                            new PinSpec("GND", false),
+                            new PinSpec("RST", false),
+                            new PinSpec("VCC", false),
+                            new PinSpec("P0.31", true),
+                            new PinSpec("P0.29", true),
+                            new PinSpec("P0.02", true),
+                            new PinSpec("P1.15", true),
+                            new PinSpec("P1.13", true),
+                            new PinSpec("P1.11", true),
+                            new PinSpec("P0.10", true),
+                            new PinSpec("P0.09", true)
+                    )
             );
             default -> specXiaoEsp32();
         };
@@ -123,9 +236,25 @@ public class StlGeneratorService {
 
     private static SpecMcu specXiaoEsp32() {
         return new SpecMcu(
-                "xiao-esp32c3", 17.78, 17.50, 7, 1,
-                new int[]{0, 1, 2, 3, 4, 5, 6},
-                new int[]{3, 4, 5, 6}
+                "xiao-esp32c3", 17.78, 17.50, 1,
+                List.of(
+                        new PinSpec("D0/GP2", true),
+                        new PinSpec("D1/GP3", true),
+                        new PinSpec("D2/GP4", true),
+                        new PinSpec("D3/GP5", true),
+                        new PinSpec("D4/GP6", true),
+                        new PinSpec("D5/GP7", true),
+                        new PinSpec("D6/GP21", true)
+                ),
+                List.of(
+                        new PinSpec("5V", false),
+                        new PinSpec("GND", false),
+                        new PinSpec("3V3", false),
+                        new PinSpec("D10/GP10", true),
+                        new PinSpec("D9/GP9", true),
+                        new PinSpec("D8/GP8", true),
+                        new PinSpec("D7/GP20", true)
+                )
         );
     }
 
@@ -188,10 +317,8 @@ public class StlGeneratorService {
     }
 
     /**
-     * Genera la PCB CUSTOM con enrutado aislado por red eléctrica (netId):
-     * - Cada columna y cada fila tienen netIds independientes.
-     * - Las pistas hacia el MCU se escalonan en carriles paralelos con paredes aislantes >= 1.10 mm.
-     * - En los cruces ortogonales COL x ROW, se crea un puente físico aislante para cinta Kapton.
+     * Genera la PCB CUSTOM geométrica con caminos levantados (+0.80 mm) desde cada agujero de pin
+     * hasta su pin GPIO real del microcontrolador, 100% alineado con el esquemático electrónico.
      */
     private byte[] generarPcbCustomStl(DatosNormalizados norm, boolean cobreArriba) {
         SpecMcu spec = obtenerSpecMcu(norm.mcuModelo);
@@ -201,11 +328,11 @@ public class StlGeneratorService {
         );
 
         List<Rect2D> agujerosPasantes = new ArrayList<>();
-        List<NetRect> padsCobre = new ArrayList<>();
+        List<NetRect> padsTerminales = new ArrayList<>();
         List<NetRect> pistasColumna = new ArrayList<>();
         List<NetRect> pistasFilaSinCortar = new ArrayList<>();
 
-        // 1. Geometría del zócalo del MCU y todos sus pines
+        // 1. Caja del MCU y coordenadas exactas de sus pines reales
         double boxMinX = Double.POSITIVE_INFINITY, boxMaxX = Double.NEGATIVE_INFINITY;
         double boxMinY = Double.POSITIVE_INFINITY, boxMaxY = Double.NEGATIVE_INFINITY;
         for (ModuloCoord m : celdasMcu) {
@@ -219,9 +346,12 @@ public class StlGeneratorService {
             if (y1 > boxMaxY) boxMaxY = y1;
         }
 
+        double maxPlacaX = norm.cols * PASO_MODULO_MM;
+        double maxPlacaY = norm.rows * PASO_MODULO_MM;
+
         McuGeometria mcuGeo = calcularGeometriaMcu(boxMinX, boxMaxX, boxMinY, boxMaxY, norm.rotacion, spec);
 
-        // 2. Recopilar switches activos y redes COL / ROW
+        // 2. Recopilar switches y redes eléctricas COL_x y ROW_y
         List<ModuloCoord> switches = new ArrayList<>();
         TreeSet<Integer> colsActivas = new TreeSet<>();
         TreeSet<Integer> rowsActivas = new TreeSet<>();
@@ -233,53 +363,64 @@ public class StlGeneratorService {
             rowsActivas.add(m.y());
         }
 
-        // Asignar netId único a cada columna (100 + col) y a cada fila (200 + row)
         Map<Integer, Integer> netPorCol = new HashMap<>();
         Map<Integer, Integer> netPorRow = new HashMap<>();
         for (int col : colsActivas) netPorCol.put(col, 100 + col);
         for (int row : rowsActivas) netPorRow.put(row, 200 + row);
 
-        // Asignar pines del MCU a cada COL y ROW, ordenados por Y para fan-out planar sin cruces
+        // Asignación idéntica al esquemático: COL -> pines GPIO banco Izq, ROW -> pines GPIO banco Der
         List<Integer> colsOrdenadas = new ArrayList<>(colsActivas);
-        List<double[]> pinesColElegidos = seleccionarPinesOrdenadosPorY(
-                mcuGeo.pinesColDisponibles, colsOrdenadas.size(), false
-        );
-        Map<Integer, double[]> pinDestinoCol = new HashMap<>();
-        for (int i = 0; i < colsOrdenadas.size() && i < pinesColElegidos.size(); i++) {
-            pinDestinoCol.put(colsOrdenadas.get(i), pinesColElegidos.get(i));
-        }
-
         List<Integer> rowsOrdenadas = new ArrayList<>(rowsActivas);
-        List<double[]> pinesRowElegidos = seleccionarPinesOrdenadosPorY(
-                mcuGeo.pinesRowDisponibles, rowsOrdenadas.size(), true
-        );
+
+        Map<Integer, double[]> pinDestinoCol = new HashMap<>();
         Map<Integer, double[]> pinDestinoRow = new HashMap<>();
-        for (int i = 0; i < rowsOrdenadas.size() && i < pinesRowElegidos.size(); i++) {
-            pinDestinoRow.put(rowsOrdenadas.get(i), pinesRowElegidos.get(i));
+
+        List<double[]> izqCopy = new ArrayList<>(mcuGeo.pinesGpioIzq);
+        List<double[]> derCopy = new ArrayList<>(mcuGeo.pinesGpioDer);
+
+        if (!izqCopy.isEmpty() && !derCopy.isEmpty()) {
+            int ci = 0;
+            for (int col : colsOrdenadas) {
+                if (ci < izqCopy.size()) pinDestinoCol.put(col, izqCopy.get(ci++));
+                else if (!derCopy.isEmpty()) pinDestinoCol.put(col, derCopy.remove(0));
+            }
+            int ri = derCopy.size() - 1;
+            for (int row : rowsOrdenadas) {
+                if (ri >= 0) pinDestinoRow.put(row, derCopy.get(ri--));
+                else if (ci < izqCopy.size()) pinDestinoRow.put(row, izqCopy.get(ci++));
+            }
+        } else {
+            List<double[]> pool = new ArrayList<>();
+            pool.addAll(izqCopy);
+            pool.addAll(derCopy);
+            int idx = 0;
+            for (int col : colsOrdenadas) {
+                if (idx < pool.size()) pinDestinoCol.put(col, pool.get(idx++));
+            }
+            for (int row : rowsOrdenadas) {
+                if (idx < pool.size()) pinDestinoRow.put(row, pool.get(idx++));
+            }
         }
 
-        // Registrar todos los pines del MCU (los usados reciben el netId de su pista; los sin usar quedan aislados con netId negativo)
+        // 3. Pines del MCU: todos llevan agujero pasante; SOLO los conectados llevan terminal elevado (+0.80 mm)
         double halfPinHole = TAMANO_MINI_AGUJERO_MM / 2.0;
         double halfPinPad = PAD_COBRE_MCU_MM / 2.0;
-        int unusedPinNet = -10;
         for (double[] pin : mcuGeo.todosLosPines) {
             agujerosPasantes.add(crearRectCentrado(pin[0], pin[1], halfPinHole, halfPinHole));
             int netDelPin = buscarNetDePinMcu(pin, pinDestinoCol, netPorCol, pinDestinoRow, netPorRow);
-            if (netDelPin == 0) {
-                netDelPin = unusedPinNet--;
+            if (netDelPin > 0) {
+                padsTerminales.add(new NetRect(
+                        netDelPin,
+                        pin[0] - halfPinPad, pin[1] - halfPinPad,
+                        pin[0] + halfPinPad, pin[1] + halfPinPad
+                ));
             }
-            padsCobre.add(new NetRect(
-                    netDelPin,
-                    pin[0] - halfPinPad, pin[1] - halfPinPad,
-                    pin[0] + halfPinPad, pin[1] + halfPinPad,
-                    false
-            ));
         }
 
         double halfTrace = ANCHO_PISTA_COBRE_MM / 2.0;
         double halfSwitchPad = PAD_COBRE_SWITCH_MM / 2.0;
 
-        // 3. Huella MX de cada switch + conexión local a su bus COL y bus ROW
+        // 4. Huella MX de cada switch: agujero de pin + terminal elevado + camino hacia su bus
         for (ModuloCoord sw : switches) {
             int netCol = netPorCol.get(sw.x());
             int netRow = netPorRow.get(sw.y());
@@ -289,103 +430,75 @@ public class StlGeneratorService {
             double cx = cellX0 + PASO_MODULO_MM / 2.0;
             double cy = cellY0 + PASO_MODULO_MM / 2.0;
 
-            // Agujero vástago central + 2 agujeros laterales de alineación
             agujerosPasantes.add(crearRectCentrado(cx, cy, SWITCH_STEM_HOLE_MM / 2.0, SWITCH_STEM_HOLE_MM / 2.0));
             agujerosPasantes.add(crearRectCentrado(cx - SWITCH_PEG_OFFSET_X_MM, cy, SWITCH_PEG_HOLE_MM / 2.0, SWITCH_PEG_HOLE_MM / 2.0));
             agujerosPasantes.add(crearRectCentrado(cx + SWITCH_PEG_OFFSET_X_MM, cy, SWITCH_PEG_HOLE_MM / 2.0, SWITCH_PEG_HOLE_MM / 2.0));
 
-            // Patilla 1 -> Red COL_x (aislada del vástago y de Patilla 2)
+            // Patilla 1 -> Red COL_x: terminal elevado + camino horizontal recto al bus vertical de columna
             double p1x = cx + SWITCH_PIN1_X_MM;
             double p1y = cy + SWITCH_PIN1_Y_MM;
             agujerosPasantes.add(crearRectCentrado(p1x, p1y, SWITCH_PIN_HOLE_MM / 2.0, SWITCH_PIN_HOLE_MM / 2.0));
-            padsCobre.add(new NetRect(netCol, p1x - halfSwitchPad, p1y - halfSwitchPad, p1x + halfSwitchPad, p1y + halfSwitchPad, true));
+            padsTerminales.add(new NetRect(netCol, p1x - halfSwitchPad, p1y - halfSwitchPad, p1x + halfSwitchPad, p1y + halfSwitchPad));
 
-            double colBusX = cellX0 + 1.80;
-            double stubColY = cellY0 + 13.05; // Despejado > 0.8 mm sobre el agujero central
-            agregarSegmentoNet(pistasColumna, netCol, p1x, p1y, p1x, stubColY, halfTrace, true);
-            agregarSegmentoNet(pistasColumna, netCol, p1x, stubColY, colBusX, stubColY, halfTrace, true);
+            double colBusX = cellX0 + 2.15;
+            agregarSegmentoNet(pistasColumna, netCol, p1x, p1y, colBusX, p1y, halfTrace);
 
-            // Patilla 2 -> Red ROW_y (aislada de Patilla 1)
+            // Patilla 2 -> Red ROW_y: terminal elevado + camino vertical recto al bus horizontal de fila
             double p2x = cx + SWITCH_PIN2_X_MM;
             double p2y = cy + SWITCH_PIN2_Y_MM;
             agujerosPasantes.add(crearRectCentrado(p2x, p2y, SWITCH_PIN_HOLE_MM / 2.0, SWITCH_PIN_HOLE_MM / 2.0));
-            padsCobre.add(new NetRect(netRow, p2x - halfSwitchPad, p2y - halfSwitchPad, p2x + halfSwitchPad, p2y + halfSwitchPad, false));
+            padsTerminales.add(new NetRect(netRow, p2x - halfSwitchPad, p2y - halfSwitchPad, p2x + halfSwitchPad, p2y + halfSwitchPad));
 
             double rowBusY = cellY0 + 17.35;
-            agregarSegmentoNet(pistasFilaSinCortar, netRow, p2x, p2y, p2x, rowBusY, halfTrace, false);
+            agregarSegmentoNet(pistasFilaSinCortar, netRow, p2x, p2y, p2x, rowBusY, halfTrace);
         }
 
-        // 4. Buses verticales de columna y enrutado planar escalonado hacia los pines COL del MCU
-        double maxPlacaX = norm.cols * PASO_MODULO_MM;
-        double maxPlacaY = norm.rows * PASO_MODULO_MM;
+        double mcuMidX = (boxMinX + boxMaxX) / 2.0;
+        double mcuMidY = (boxMinY + boxMaxY) / 2.0;
+        boolean mcuVertical = (norm.rotacion == 0 || norm.rotacion == 180);
 
-        // Ordenar columnas por altura de su pin destino (de menor Y a mayor Y) para que los carriles nunca se crucen
-        List<Integer> colsPorPinY = new ArrayList<>(colsOrdenadas);
-        colsPorPinY.sort(Comparator.comparingDouble(c -> {
-            double[] p = pinDestinoCol.get(c);
-            return p != null ? p[1] : 0.0;
-        }));
-
-        for (int idx = 0; idx < colsPorPinY.size(); idx++) {
-            int col = colsPorPinY.get(idx);
+        // 5. Enrutar buses de Columna (COL_x) desde los switches hasta su pin GPIO en el MCU
+        for (int idx = 0; idx < colsOrdenadas.size(); idx++) {
+            int col = colsOrdenadas.get(idx);
             int netCol = netPorCol.get(col);
-            double colBusX = col * PASO_MODULO_MM + 1.80;
+            double colBusX = col * PASO_MODULO_MM + 2.15;
 
-            int topScreenY = Integer.MAX_VALUE;
-            int botScreenY = Integer.MIN_VALUE;
+            double minSwitchPinY = Double.POSITIVE_INFINITY;
+            double maxSwitchPinY = Double.NEGATIVE_INFINITY;
             for (ModuloCoord sw : switches) {
                 if (sw.x() == col) {
-                    if (sw.y() < topScreenY) topScreenY = sw.y();
-                    if (sw.y() > botScreenY) botScreenY = sw.y();
+                    double py = ((norm.rows - 1) - sw.y()) * PASO_MODULO_MM + PASO_MODULO_MM / 2.0 + SWITCH_PIN1_Y_MM;
+                    minSwitchPinY = Math.min(minSwitchPinY, py);
+                    maxSwitchPinY = Math.max(maxSwitchPinY, py);
                 }
             }
 
-            double yTop3D = ((norm.rows - 1) - topScreenY) * PASO_MODULO_MM + 13.05;
             double[] targetPin = pinDestinoCol.get(col);
-
-            // Carril horizontal inferior escalonado dentro del margen bajo de las teclas (1.30, 3.60, 5.90 mm)
-            double yCorredorInferior = ((norm.rows - 1) - botScreenY) * PASO_MODULO_MM + 1.30 + (idx % 3) * PASO_CARRIL_PISTA_MM;
-            double yInicioBus = (targetPin != null) ? Math.min(yCorredorInferior, targetPin[1]) : yCorredorInferior;
-
-            // Bus vertical de la columna
-            agregarSegmentoNet(pistasColumna, netCol, colBusX, yInicioBus, colBusX, yTop3D, halfTrace, true);
-
-            if (targetPin != null) {
-                double pinX = targetPin[0];
-                double pinY = targetPin[1];
-
-                // Elegir lado de entrada al MCU sin atravesar la cavidad del MCU
-                boolean entrarPorIzquierda = (pinX <= (boxMinX + boxMaxX) / 2.0) && (boxMinX >= PASO_CARRIL_PISTA_MM * (idx + 1));
-                double laneX;
-                if (entrarPorIzquierda) {
-                    laneX = boxMinX - 1.30 - idx * PASO_CARRIL_PISTA_MM;
-                } else {
-                    laneX = Math.min(maxPlacaX - 1.30 - idx * PASO_CARRIL_PISTA_MM, boxMaxX + 1.30 + idx * PASO_CARRIL_PISTA_MM);
-                }
-
-                // Tramo horizontal por el corredor inferior hasta laneX
-                agregarSegmentoNet(pistasColumna, netCol, colBusX, yInicioBus, laneX, yInicioBus, halfTrace, false);
-                // Tramo vertical por su carril dedicado hasta pinY
-                agregarSegmentoNet(pistasColumna, netCol, laneX, yInicioBus, laneX, pinY, halfTrace, true);
-                // Entrada horizontal directa al pad del pin del MCU
-                agregarSegmentoNet(pistasColumna, netCol, laneX, pinY, pinX, pinY, halfTrace, false);
-
-                if (cobreArriba) {
-                    double bordeZocaloX = (pinX < laneX) ? (boxMaxX + 1.10) : (boxMinX - 1.10);
-                    padsCobre.add(new NetRect(netCol, bordeZocaloX - 1.05, pinY - 1.05, bordeZocaloX + 1.05, pinY + 1.05, false));
-                }
+            if (targetPin == null) {
+                agregarSegmentoNet(pistasColumna, netCol, colBusX, minSwitchPinY, colBusX, maxSwitchPinY, halfTrace);
+                continue;
             }
+
+            // Corredor horizontal libre de agujeros en la parte baja o alta de la placa
+            double yCorredor = seleccionarCorredorHorizontalLibre(
+                    boxMinY, boxMaxY, maxPlacaY, idx, mcuVertical ? targetPin[1] : (boxMinY > 0 ? boxMinY - 2.0 : boxMaxY + 2.0)
+            );
+            double yBusMin = Math.min(minSwitchPinY, yCorredor);
+            double yBusMax = Math.max(maxSwitchPinY, yCorredor);
+            agregarSegmentoNet(pistasColumna, netCol, colBusX, yBusMin, colBusX, yBusMax, halfTrace);
+
+            conectarDesdeCorredorAPinMcu(
+                    pistasColumna, netCol, colBusX, yCorredor,
+                    targetPin[0], targetPin[1],
+                    boxMinX, boxMaxX, boxMinY, boxMaxY,
+                    mcuMidX, mcuMidY, maxPlacaX, maxPlacaY,
+                    mcuVertical, idx, halfTrace
+            );
         }
 
-        // 5. Buses horizontales de fila (rodeando el MCU si está en medio) y enrutado planar hacia pines ROW
-        List<Integer> rowsPorPinY = new ArrayList<>(rowsOrdenadas);
-        rowsPorPinY.sort(Comparator.comparingDouble(r -> {
-            double[] p = pinDestinoRow.get(r);
-            return p != null ? p[1] : 0.0;
-        }));
-
-        for (int idx = 0; idx < rowsPorPinY.size(); idx++) {
-            int row = rowsPorPinY.get(idx);
+        // 6. Enrutar buses de Fila (ROW_y) desde los switches hasta su pin GPIO en el MCU
+        for (int idx = 0; idx < rowsOrdenadas.size(); idx++) {
+            int row = rowsOrdenadas.get(idx);
             int netRow = netPorRow.get(row);
             double rowBusY = ((norm.rows - 1) - row) * PASO_MODULO_MM + 17.35;
 
@@ -395,131 +508,85 @@ public class StlGeneratorService {
             }
             colsEnFila.sort(Integer::compareTo);
 
-            // Agrupar segmentos contiguos de switches en esa fila (para no atravesar celdas del MCU)
-            List<int[]> tramosContiguos = agruparTramosContiguos(colsEnFila);
-            for (int[] tramo : tramosContiguos) {
-                double xLeft = tramo[0] * PASO_MODULO_MM + 11.40;
-                double xRight = (tramo[1] + 1) * PASO_MODULO_MM - 1.30;
-                agregarSegmentoNet(pistasFilaSinCortar, netRow, xLeft, rowBusY, xRight, rowBusY, halfTrace, false);
+            List<int[]> tramos = agruparTramosContiguos(colsEnFila);
+            for (int[] t : tramos) {
+                double xLeft = t[0] * PASO_MODULO_MM + PASO_MODULO_MM / 2.0 + SWITCH_PIN2_X_MM;
+                double xRight = (t[1] + 1) * PASO_MODULO_MM - 2.15;
+                agregarSegmentoNet(pistasFilaSinCortar, netRow, xLeft, rowBusY, xRight, rowBusY, halfTrace);
             }
 
-            // Si el MCU partió esta fila en dos tramos (ej. tecla a la izq y tecla a la der del MCU), unirlos rodeando el MCU
-            double xSalidaDerecha;
-            if (tramosContiguos.size() > 1) {
-                int[] primerTramo = tramosContiguos.get(0);
-                int[] ultimoTramo = tramosContiguos.get(tramosContiguos.size() - 1);
-                double xPuenteIzq = (primerTramo[1] + 1) * PASO_MODULO_MM - 1.30;
-                double xPuenteDer = (ultimoTramo[1] + 1) * PASO_MODULO_MM - 1.30;
-                double yRodeo = (boxMaxY + 1.30 <= maxPlacaY - 1.00)
-                        ? (boxMaxY + 1.30)
-                        : Math.max(1.30, boxMinY - 1.30);
+            double xSalidaIzq = tramos.get(0)[0] * PASO_MODULO_MM + PASO_MODULO_MM / 2.0 + SWITCH_PIN2_X_MM;
+            double xSalidaDer = (tramos.get(tramos.size() - 1)[1] + 1) * PASO_MODULO_MM - 2.15;
 
-                agregarSegmentoNet(pistasFilaSinCortar, netRow, xPuenteIzq, rowBusY, xPuenteIzq, yRodeo, halfTrace, true);
-                agregarSegmentoNet(pistasFilaSinCortar, netRow, xPuenteIzq, yRodeo, xPuenteDer, yRodeo, halfTrace, false);
-                agregarSegmentoNet(pistasFilaSinCortar, netRow, xPuenteDer, yRodeo, xPuenteDer, rowBusY, halfTrace, true);
-                xSalidaDerecha = xPuenteDer;
-            } else {
-                int[] unico = tramosContiguos.get(0);
-                xSalidaDerecha = (unico[1] + 1) * PASO_MODULO_MM - 1.30;
+            // Si la fila queda dividida en dos tramos por el MCU en medio, unirlos rodeando el MCU
+            if (tramos.size() > 1) {
+                double xPuenteIzq = (tramos.get(0)[1] + 1) * PASO_MODULO_MM - 2.15;
+                double yRodeo = (boxMinY >= PASO_MODULO_MM)
+                        ? (boxMinY - 2.00)
+                        : Math.min(maxPlacaY - 2.00, boxMaxY + 2.00);
+                agregarSegmentoNet(pistasFilaSinCortar, netRow, xPuenteIzq, rowBusY, xPuenteIzq, yRodeo, halfTrace);
+                agregarSegmentoNet(pistasFilaSinCortar, netRow, xPuenteIzq, yRodeo, xSalidaDer, yRodeo, halfTrace);
+                agregarSegmentoNet(pistasFilaSinCortar, netRow, xSalidaDer, yRodeo, xSalidaDer, rowBusY, halfTrace);
             }
 
             double[] targetPin = pinDestinoRow.get(row);
             if (targetPin != null) {
-                double pinX = targetPin[0];
-                double pinY = targetPin[1];
-
-                // Carril vertical escalonado por la derecha hacia el pin ROW del MCU
-                double laneX = Math.max(boxMaxX + 1.30 + idx * PASO_CARRIL_PISTA_MM, xSalidaDerecha - idx * PASO_CARRIL_PISTA_MM);
-                laneX = Math.min(laneX, maxPlacaX - 1.10);
-
-                agregarSegmentoNet(pistasFilaSinCortar, netRow, xSalidaDerecha, rowBusY, laneX, rowBusY, halfTrace, false);
-                agregarSegmentoNet(pistasFilaSinCortar, netRow, laneX, rowBusY, laneX, pinY, halfTrace, true);
-                agregarSegmentoNet(pistasFilaSinCortar, netRow, laneX, pinY, pinX, pinY, halfTrace, false);
-
-                if (cobreArriba) {
-                    double bordeZocaloX = (pinX < laneX) ? (boxMaxX + 1.10) : (boxMinX - 1.10);
-                    padsCobre.add(new NetRect(netRow, bordeZocaloX - 1.05, pinY - 1.05, bordeZocaloX + 1.05, pinY + 1.05, false));
-                }
+                double startX = (mcuVertical && targetPin[0] < mcuMidX && tramos.size() == 1)
+                        ? xSalidaIzq
+                        : xSalidaDer;
+                int laneIdx = colsOrdenadas.size() + idx;
+                conectarDesdeCorredorAPinMcu(
+                        pistasFilaSinCortar, netRow, startX, rowBusY,
+                        targetPin[0], targetPin[1],
+                        boxMinX, boxMaxX, boxMinY, boxMaxY,
+                        mcuMidX, mcuMidY, maxPlacaX, maxPlacaY,
+                        mcuVertical, laneIdx, halfTrace
+                );
             }
         }
 
-        // 6. Cortar automáticamente puentes aislantes en pistas ROW donde crucen cualquier pista COL
-        List<NetRect> pistasFilaConPuentes = aplicarPuentesAislantesEnCruces(pistasFilaSinCortar, pistasColumna, PARED_AISLANTE_MIN_MM);
+        // 7. Resolver cruces entre redes distintas dejando valle aislante + pads terminales elevados (O O)
+        List<NetRect> pistasColumnaLimpias = aplicarPuentesAislantesEntreMismaCapa(pistasColumna, SEPARACION_MIN_PISTAS_MM, padsTerminales);
+        List<NetRect> pistasFilaConPuentes = aplicarPuentesAislantesEnCruces(pistasFilaSinCortar, pistasColumnaLimpias, SEPARACION_MIN_PISTAS_MM, padsTerminales);
 
-        List<NetRect> todasLasZonasCobre = new ArrayList<>();
-        todasLasZonasCobre.addAll(padsCobre);
-        todasLasZonasCobre.addAll(pistasColumna);
-        todasLasZonasCobre.addAll(pistasFilaConPuentes);
+        List<NetRect> todosLosRelieves = new ArrayList<>();
+        todosLosRelieves.addAll(padsTerminales);
+        todosLosRelieves.addAll(pistasColumnaLimpias);
+        todosLosRelieves.addAll(pistasFilaConPuentes);
 
-        // 7. Discretizar ejes y aplicar verificación DRC anti-cortocircuitos
+        // 8. Discretizar ejes X, Y y capas Z
         TreeSet<Double> setX = new TreeSet<>();
         TreeSet<Double> setY = new TreeSet<>();
-        for (int c = 0; c <= norm.cols; c++) agregarCoordUnica(setX, c * PASO_MODULO_MM);
-        for (int r = 0; r <= norm.rows; r++) agregarCoordUnica(setY, r * PASO_MODULO_MM);
+        for (int c = 0; c <= norm.cols; c++) {
+            double base = c * PASO_MODULO_MM;
+            agregarCoordUnica(setX, base);
+            if (c < norm.cols) {
+                agregarCoordUnica(setX, base + MARGEN_BORDE_PLACA_MM);
+                agregarCoordUnica(setX, base + PASO_MODULO_MM - MARGEN_BORDE_PLACA_MM);
+            }
+        }
+        for (int r = 0; r <= norm.rows; r++) {
+            double base = r * PASO_MODULO_MM;
+            agregarCoordUnica(setY, base);
+            if (r < norm.rows) {
+                agregarCoordUnica(setY, base + MARGEN_BORDE_PLACA_MM);
+                agregarCoordUnica(setY, base + PASO_MODULO_MM - MARGEN_BORDE_PLACA_MM);
+            }
+        }
 
         registrarRectsEnEjes(setX, setY, agujerosPasantes, maxPlacaX, maxPlacaY);
-        registrarNetRectsEnEjes(setX, setY, todasLasZonasCobre, maxPlacaX, maxPlacaY);
-
-        agregarCoordUnica(setX, clamp(mcuGeo.pcbMinX, 0, maxPlacaX));
-        agregarCoordUnica(setX, clamp(mcuGeo.pcbMaxX, 0, maxPlacaX));
-        agregarCoordUnica(setX, clamp(mcuGeo.usbMinX, 0, maxPlacaX));
-        agregarCoordUnica(setX, clamp(mcuGeo.usbMaxX, 0, maxPlacaX));
-        agregarCoordUnica(setY, clamp(mcuGeo.pcbMinY, 0, maxPlacaY));
-        agregarCoordUnica(setY, clamp(mcuGeo.pcbMaxY, 0, maxPlacaY));
-        agregarCoordUnica(setY, clamp(mcuGeo.usbMinY, 0, maxPlacaY));
-        agregarCoordUnica(setY, clamp(mcuGeo.usbMaxY, 0, maxPlacaY));
+        registrarNetRectsEnEjes(setX, setY, todosLosRelieves, maxPlacaX, maxPlacaY);
 
         double[] xs = setX.stream().mapToDouble(Double::doubleValue).toArray();
         double[] ys = setY.stream().mapToDouble(Double::doubleValue).toArray();
-        double[] zs = new double[]{
-                0.0,
-                PROFUNDIDAD_PISTA_COBRE_MM,                    // 0.80 mm (rebaje inferior)
-                ALTURA_CAMA_PINES_MM,                          // 1.80 mm (cama pines MCU)
-                ALTURA_MALLA_MM - PROFUNDIDAD_PISTA_COBRE_MM,  // 4.20 mm (rebaje superior)
-                ALTURA_MALLA_MM                                // 5.00 mm (cara superior)
-        };
+        double[] zs = cobreArriba
+                ? new double[]{0.0, ALTURA_CUERPO_PCB_MM, ALTURA_MALLA_MM}
+                : new double[]{0.0, ALTURA_RELIEVE_PISTA_MM, ALTURA_MALLA_MM};
 
         int nx = xs.length - 1;
         int ny = ys.length - 1;
-        int[][] netGrid = new int[nx][ny];
-
-        for (int ix = 0; ix < nx; ix++) {
-            double cx = (xs[ix] + xs[ix + 1]) / 2.0;
-            for (int iy = 0; iy < ny; iy++) {
-                double cy = (ys[iy] + ys[iy + 1]) / 2.0;
-                for (NetRect nr : todasLasZonasCobre) {
-                    if (nr.contiene(cx, cy)) {
-                        if (netGrid[ix][iy] == 0) {
-                            netGrid[ix][iy] = nr.netId;
-                        }
-                    }
-                }
-            }
-        }
-
-        // DRC Guard: si dos celdas adyacentes pertenecen a redes distintas, forzar pared aislante
-        boolean[][] bloqueadoPorDrc = new boolean[nx][ny];
-        for (int ix = 0; ix < nx; ix++) {
-            for (int iy = 0; iy < ny; iy++) {
-                int netActual = netGrid[ix][iy];
-                if (netActual == 0) continue;
-                for (int dx = -1; dx <= 1; dx++) {
-                    for (int dy = -1; dy <= 1; dy++) {
-                        if (dx == 0 && dy == 0) continue;
-                        int vx = ix + dx;
-                        int vy = iy + dy;
-                        if (vx >= 0 && vx < nx && vy >= 0 && vy < ny) {
-                            int netVecino = netGrid[vx][vy];
-                            if (netVecino != 0 && netVecino != netActual) {
-                                bloqueadoPorDrc[ix][iy] = true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         Set<SubBloque> solidos = new HashSet<>();
+
         for (int ix = 0; ix < nx; ix++) {
             double cx = (xs[ix] + xs[ix + 1]) / 2.0;
             int gridCol = (int) Math.floor(cx / PASO_MODULO_MM);
@@ -528,115 +595,206 @@ public class StlGeneratorService {
                 double cy = (ys[iy] + ys[iy + 1]) / 2.0;
                 int gridRow = (norm.rows - 1) - (int) Math.floor(cy / PASO_MODULO_MM);
 
-                if (!setModulos.contains(new ModuloCoord(gridCol, gridRow))) {
-                    continue;
-                }
+                if (!setModulos.contains(new ModuloCoord(gridCol, gridRow))) continue;
+                if (contieneEnLista(agujerosPasantes, cx, cy)) continue;
 
-                // Agujero pasante completo (Z = 0.00 .. 5.00 mm)
-                if (contieneEnLista(agujerosPasantes, cx, cy)) {
-                    continue;
-                }
+                boolean enBordeExterior = esPuntoEnBordeExterior(cx, cy, gridCol, gridRow, norm.rows, setModulos);
+                boolean esCaminoLevantado = !enBordeExterior && contieneEnNetList(todosLosRelieves, cx, cy);
 
-                boolean esPistaCobre = (netGrid[ix][iy] != 0) && !bloqueadoPorDrc[ix][iy];
-                boolean esCavidadMcuSuperior = mcuGeo.rectPcb.contiene(cx, cy) || mcuGeo.rectUsb.contiene(cx, cy);
-
-                // gz = 0 [0.00 .. 0.80 mm]: omitido solo si cobreArriba == false y hay pista
-                if (cobreArriba || !esPistaCobre) {
+                if (cobreArriba) {
                     solidos.add(new SubBloque(ix, iy, 0));
-                }
-
-                // gz = 1 [0.80 .. 1.80 mm]: núcleo sólido base
-                solidos.add(new SubBloque(ix, iy, 1));
-
-                // gz = 2 [1.80 .. 4.20 mm]: cuerpo superior (omitido en cuna MCU y canal USB)
-                if (!esCavidadMcuSuperior) {
-                    solidos.add(new SubBloque(ix, iy, 2));
-                }
-
-                // gz = 3 [4.20 .. 5.00 mm]: cara superior (omitido en cuna MCU, canal USB o pista si cobreArriba == true)
-                if (!esCavidadMcuSuperior && (!cobreArriba || !esPistaCobre)) {
-                    solidos.add(new SubBloque(ix, iy, 3));
+                    if (esCaminoLevantado) {
+                        solidos.add(new SubBloque(ix, iy, 1));
+                    }
+                } else {
+                    if (esCaminoLevantado) {
+                        solidos.add(new SubBloque(ix, iy, 0));
+                    }
+                    solidos.add(new SubBloque(ix, iy, 1));
                 }
             }
         }
 
         StringBuilder stl = new StringBuilder();
-        stl.append(cobreArriba ? "solid macropad_pcb_cobre_arriba\n" : "solid macropad_pcb_cobre_abajo\n");
+        stl.append(cobreArriba ? "solid macropad_pcb_relieve_arriba\n" : "solid macropad_pcb_relieve_abajo\n");
         volcarSolidosAStl(stl, solidos, xs, ys, zs);
-        stl.append(cobreArriba ? "endsolid macropad_pcb_cobre_arriba\n" : "endsolid macropad_pcb_cobre_abajo\n");
+        stl.append(cobreArriba ? "endsolid macropad_pcb_relieve_arriba\n" : "endsolid macropad_pcb_relieve_abajo\n");
         return stl.toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    /**
-     * Subdivide cualquier segmento de fila que cruce ortogonalmente una pista de columna,
-     * dejando una pared sólida aislante (margenAislamiento) a ambos lados del cruce.
-     */
-    private List<NetRect> aplicarPuentesAislantesEnCruces(List<NetRect> pistasFila,
-                                                          List<NetRect> pistasColumna,
-                                                          double margenAislamiento) {
-        List<NetRect> resultado = new ArrayList<>();
+    private double seleccionarCorredorHorizontalLibre(double boxMinY, double boxMaxY, double maxPlacaY,
+                                                      int laneIdx, double preferY) {
+        double offset = (laneIdx % 3) * PASO_CARRIL_PISTA_MM;
+        // Elegir un pasillo libre debajo o encima del MCU (nunca sobre las filas de agujeros de los switches)
+        if (boxMinY >= PASO_MODULO_MM) {
+            return Math.max(2.00, boxMinY - 2.00 - offset);
+        }
+        if (maxPlacaY - boxMaxY >= PASO_MODULO_MM) {
+            return Math.min(maxPlacaY - 2.00, boxMaxY + 2.00 + offset);
+        }
+        return clamp(preferY, 2.00, maxPlacaY - 2.00);
+    }
 
-        for (NetRect seg : pistasFila) {
+    /**
+     * Conecta desde un punto de corredor (startX, startY) hasta el pin GPIO (pinX, pinY) del MCU
+     * utilizando el lado libre (exterior si hay módulo adyacente, o interior bajo el MCU si está en un borde).
+     */
+    private void conectarDesdeCorredorAPinMcu(List<NetRect> lista, int netId,
+                                             double startX, double startY,
+                                             double pinX, double pinY,
+                                             double boxMinX, double boxMaxX,
+                                             double boxMinY, double boxMaxY,
+                                             double mcuMidX, double mcuMidY,
+                                             double maxPlacaX, double maxPlacaY,
+                                             boolean mcuVertical, int laneIdx,
+                                             double halfTrace) {
+        double offset = (laneIdx % 4) * PASO_CARRIL_PISTA_MM;
+
+        if (mcuVertical) {
+            boolean esBancoIzq = pinX < mcuMidX;
+            double laneX;
+            if (esBancoIzq) {
+                laneX = (boxMinX >= PASO_MODULO_MM)
+                        ? (boxMinX - 1.95 - offset)
+                        : (mcuMidX - 5.10 + (laneIdx % 3) * PASO_CARRIL_PISTA_MM);
+            } else {
+                laneX = (maxPlacaX - boxMaxX >= PASO_MODULO_MM)
+                        ? (boxMaxX + 1.95 + offset)
+                        : (mcuMidX + 5.10 - (laneIdx % 3) * PASO_CARRIL_PISTA_MM);
+            }
+
+            agregarSegmentoNet(lista, netId, startX, startY, laneX, startY, halfTrace);
+            agregarSegmentoNet(lista, netId, laneX, startY, laneX, pinY, halfTrace);
+            agregarSegmentoNet(lista, netId, laneX, pinY, pinX, pinY, halfTrace);
+        } else {
+            boolean esBancoAbajo = pinY < mcuMidY;
+            double laneY;
+            if (esBancoAbajo) {
+                laneY = (boxMinY >= PASO_MODULO_MM)
+                        ? (boxMinY - 1.95 - offset)
+                        : (mcuMidY - 5.10 + (laneIdx % 3) * PASO_CARRIL_PISTA_MM);
+            } else {
+                laneY = (maxPlacaY - boxMaxY >= PASO_MODULO_MM)
+                        ? (boxMaxY + 1.95 + offset)
+                        : (mcuMidY + 5.10 - (laneIdx % 3) * PASO_CARRIL_PISTA_MM);
+            }
+
+            agregarSegmentoNet(lista, netId, startX, startY, startX, laneY, halfTrace);
+            agregarSegmentoNet(lista, netId, startX, laneY, pinX, laneY, halfTrace);
+            agregarSegmentoNet(lista, netId, pinX, laneY, pinX, pinY, halfTrace);
+        }
+    }
+
+    private List<NetRect> aplicarPuentesAislantesEntreMismaCapa(List<NetRect> segmentos,
+                                                                double margenAislamiento,
+                                                                List<NetRect> padsOut) {
+        List<NetRect> aceptados = new ArrayList<>();
+        for (NetRect seg : segmentos) {
+            List<NetRect> fragmentos = aplicarPuentesAislantesEnCruces(List.of(seg), aceptados, margenAislamiento, padsOut);
+            aceptados.addAll(fragmentos);
+        }
+        return aceptados;
+    }
+
+    private List<NetRect> aplicarPuentesAislantesEnCruces(List<NetRect> pistasACortar,
+                                                          List<NetRect> pistasFijas,
+                                                          double margenAislamiento,
+                                                          List<NetRect> padsOut) {
+        List<NetRect> resultado = new ArrayList<>();
+        double halfBridge = PAD_PUENTE_MM / 2.0;
+
+        for (NetRect seg : pistasACortar) {
             boolean esHorizontal = (seg.x1 - seg.x0) >= (seg.y1 - seg.y0);
+            double midY = (seg.y0 + seg.y1) / 2.0;
+            double midX = (seg.x0 + seg.x1) / 2.0;
 
             if (esHorizontal) {
                 List<double[]> cortes = new ArrayList<>();
-                for (NetRect col : pistasColumna) {
-                    if (col.netId == seg.netId) continue;
-                    boolean solapaY = col.y1 > (seg.y0 - margenAislamiento) && col.y0 < (seg.y1 + margenAislamiento);
-                    boolean solapaX = col.x1 > (seg.x0 - margenAislamiento) && col.x0 < (seg.x1 + margenAislamiento);
+                for (NetRect fija : pistasFijas) {
+                    if (fija.netId == seg.netId) continue;
+                    boolean solapaY = fija.y1 > (seg.y0 - margenAislamiento) && fija.y0 < (seg.y1 + margenAislamiento);
+                    boolean solapaX = fija.x1 > (seg.x0 - margenAislamiento) && fija.x0 < (seg.x1 + margenAislamiento);
                     if (solapaX && solapaY) {
-                        cortes.add(new double[]{col.x0 - margenAislamiento, col.x1 + margenAislamiento});
+                        cortes.add(new double[]{fija.x0 - margenAislamiento, fija.x1 + margenAislamiento});
                     }
                 }
                 cortes.sort(Comparator.comparingDouble(a -> a[0]));
                 double cursorX = seg.x0;
                 for (double[] corte : cortes) {
-                    if (corte[0] > cursorX + 0.25) {
-                        resultado.add(new NetRect(seg.netId, cursorX, seg.y0, Math.min(corte[0], seg.x1), seg.y1, false));
+                    double finTramo = Math.min(corte[0], seg.x1);
+                    if (finTramo > cursorX + 0.25) {
+                        resultado.add(new NetRect(seg.netId, cursorX, seg.y0, finTramo, seg.y1));
+                        if (corte[0] < seg.x1 - 0.25) {
+                            padsOut.add(new NetRect(seg.netId, finTramo - halfBridge, midY - halfBridge, finTramo + halfBridge, midY + halfBridge));
+                        }
                     }
-                    cursorX = Math.max(cursorX, corte[1]);
+                    double nuevoCursor = Math.max(cursorX, corte[1]);
+                    if (nuevoCursor > cursorX && nuevoCursor < seg.x1 - 0.25) {
+                        padsOut.add(new NetRect(seg.netId, nuevoCursor - halfBridge, midY - halfBridge, nuevoCursor + halfBridge, midY + halfBridge));
+                    }
+                    cursorX = nuevoCursor;
                 }
                 if (seg.x1 > cursorX + 0.25) {
-                    resultado.add(new NetRect(seg.netId, cursorX, seg.y0, seg.x1, seg.y1, false));
+                    resultado.add(new NetRect(seg.netId, cursorX, seg.y0, seg.x1, seg.y1));
                 }
             } else {
                 List<double[]> cortes = new ArrayList<>();
-                for (NetRect col : pistasColumna) {
-                    if (col.netId == seg.netId) continue;
-                    boolean solapaX = col.x1 > (seg.x0 - margenAislamiento) && col.x0 < (seg.x1 + margenAislamiento);
-                    boolean solapaY = col.y1 > (seg.y0 - margenAislamiento) && col.y0 < (seg.y1 + margenAislamiento);
+                for (NetRect fija : pistasFijas) {
+                    if (fija.netId == seg.netId) continue;
+                    boolean solapaX = fija.x1 > (seg.x0 - margenAislamiento) && fija.x0 < (seg.x1 + margenAislamiento);
+                    boolean solapaY = fija.y1 > (seg.y0 - margenAislamiento) && fija.y0 < (seg.y1 + margenAislamiento);
                     if (solapaX && solapaY) {
-                        cortes.add(new double[]{col.y0 - margenAislamiento, col.y1 + margenAislamiento});
+                        cortes.add(new double[]{fija.y0 - margenAislamiento, fija.y1 + margenAislamiento});
                     }
                 }
                 cortes.sort(Comparator.comparingDouble(a -> a[0]));
                 double cursorY = seg.y0;
                 for (double[] corte : cortes) {
-                    if (corte[0] > cursorY + 0.25) {
-                        resultado.add(new NetRect(seg.netId, seg.x0, cursorY, seg.x1, Math.min(corte[0], seg.y1), false));
+                    double finTramo = Math.min(corte[0], seg.y1);
+                    if (finTramo > cursorY + 0.25) {
+                        resultado.add(new NetRect(seg.netId, seg.x0, cursorY, seg.x1, finTramo));
+                        if (corte[0] < seg.y1 - 0.25) {
+                            padsOut.add(new NetRect(seg.netId, midX - halfBridge, finTramo - halfBridge, midX + halfBridge, finTramo + halfBridge));
+                        }
                     }
-                    cursorY = Math.max(cursorY, corte[1]);
+                    double nuevoCursor = Math.max(cursorY, corte[1]);
+                    if (nuevoCursor > cursorY && nuevoCursor < seg.y1 - 0.25) {
+                        padsOut.add(new NetRect(seg.netId, midX - halfBridge, nuevoCursor - halfBridge, midX + halfBridge, nuevoCursor + halfBridge));
+                    }
+                    cursorY = nuevoCursor;
                 }
                 if (seg.y1 > cursorY + 0.25) {
-                    resultado.add(new NetRect(seg.netId, seg.x0, cursorY, seg.x1, seg.y1, false));
+                    resultado.add(new NetRect(seg.netId, seg.x0, cursorY, seg.x1, seg.y1));
                 }
             }
         }
         return resultado;
     }
 
-    private List<double[]> seleccionarPinesOrdenadosPorY(List<double[]> disponibles, int cantidad, boolean desdeArriba) {
-        if (disponibles.isEmpty() || cantidad <= 0) return List.of();
-        List<double[]> copia = new ArrayList<>(disponibles);
-        copia.sort(Comparator.comparingDouble(p -> p[1]));
+    private boolean esPuntoEnBordeExterior(double cx, double cy, int gridCol, int gridRow,
+                                           int totalRows, Set<ModuloCoord> setModulos) {
+        double cellX0 = gridCol * PASO_MODULO_MM;
+        double cellY0 = ((totalRows - 1) - gridRow) * PASO_MODULO_MM;
+        double lx = cx - cellX0;
+        double ly = cy - cellY0;
+        double w = MARGEN_BORDE_PLACA_MM;
 
-        int n = Math.min(cantidad, copia.size());
-        List<double[]> elegidos = desdeArriba
-                ? new ArrayList<>(copia.subList(copia.size() - n, copia.size()))
-                : new ArrayList<>(copia.subList(0, n));
-        elegidos.sort(Comparator.comparingDouble(p -> p[1]));
-        return elegidos;
+        boolean cercaIzq = lx < w;
+        boolean cercaDer = lx > (PASO_MODULO_MM - w);
+        boolean cercaAbajo = ly < w;
+        boolean cercaArriba = ly > (PASO_MODULO_MM - w);
+
+        if (cercaIzq && !setModulos.contains(new ModuloCoord(gridCol - 1, gridRow))) return true;
+        if (cercaDer && !setModulos.contains(new ModuloCoord(gridCol + 1, gridRow))) return true;
+        if (cercaArriba && !setModulos.contains(new ModuloCoord(gridCol, gridRow - 1))) return true;
+        if (cercaAbajo && !setModulos.contains(new ModuloCoord(gridCol, gridRow + 1))) return true;
+
+        if (cercaIzq && cercaArriba && !setModulos.contains(new ModuloCoord(gridCol - 1, gridRow - 1))) return true;
+        if (cercaDer && cercaArriba && !setModulos.contains(new ModuloCoord(gridCol + 1, gridRow - 1))) return true;
+        if (cercaIzq && cercaAbajo && !setModulos.contains(new ModuloCoord(gridCol - 1, gridRow + 1))) return true;
+        if (cercaDer && cercaAbajo && !setModulos.contains(new ModuloCoord(gridCol + 1, gridRow + 1))) return true;
+
+        return false;
     }
 
     private int buscarNetDePinMcu(double[] pin,
@@ -677,12 +835,12 @@ public class StlGeneratorService {
 
     private void agregarSegmentoNet(List<NetRect> lista, int netId,
                                     double xA, double yA, double xB, double yB,
-                                    double halfW, boolean esColumna) {
+                                    double halfW) {
         double minX = Math.min(xA, xB) - halfW;
         double maxX = Math.max(xA, xB) + halfW;
         double minY = Math.min(yA, yB) - halfW;
         double maxY = Math.max(yA, yB) + halfW;
-        lista.add(new NetRect(netId, minX, minY, maxX, maxY, esColumna));
+        lista.add(new NetRect(netId, minX, minY, maxX, maxY));
     }
 
     private Rect2D crearRectCentrado(double cx, double cy, double halfW, double halfH) {
@@ -691,6 +849,13 @@ public class StlGeneratorService {
 
     private boolean contieneEnLista(List<Rect2D> rects, double x, double y) {
         for (Rect2D r : rects) {
+            if (r.contiene(x, y)) return true;
+        }
+        return false;
+    }
+
+    private boolean contieneEnNetList(List<NetRect> rects, double x, double y) {
+        for (NetRect r : rects) {
             if (r.contiene(x, y)) return true;
         }
         return false;
@@ -725,8 +890,8 @@ public class StlGeneratorService {
             double usbMinX, double usbMaxX, double usbMinY, double usbMaxY,
             Rect2D rectPcb, Rect2D rectUsb,
             List<double[]> todosLosPines,
-            List<double[]> pinesColDisponibles,
-            List<double[]> pinesRowDisponibles
+            List<double[]> pinesGpioIzq,
+            List<double[]> pinesGpioDer
     ) {}
 
     private McuGeometria calcularGeometriaMcu(double boxMinX, double boxMaxX,
@@ -788,24 +953,17 @@ public class StlGeneratorService {
         double pcbMidY = (pcbMinY + pcbMaxY) / 2.0;
 
         List<double[]> todos = new ArrayList<>();
-        double[][] bancoIzq = new double[spec.pinesPorLado][2];
-        double[][] bancoDer = new double[spec.pinesPorLado][2];
+        List<double[]> gpioIzq = new ArrayList<>();
+        List<double[]> gpioDer = new ArrayList<>();
 
-        for (int i = 0; i < spec.pinesPorLado; i++) {
-            bancoIzq[i] = calcularCoordPinMcu(pcbMidX, pcbMidY, rotacion, spec.pinesPorLado, true, i);
-            bancoDer[i] = calcularCoordPinMcu(pcbMidX, pcbMidY, rotacion, spec.pinesPorLado, false, i);
-            todos.add(bancoIzq[i]);
-            todos.add(bancoDer[i]);
-        }
-
-        List<double[]> cols = new ArrayList<>();
-        for (int idx : spec.pinesColIzq) {
-            if (idx >= 0 && idx < bancoIzq.length) cols.add(bancoIzq[idx]);
-        }
-
-        List<double[]> rows = new ArrayList<>();
-        for (int idx : spec.pinesRowDer) {
-            if (idx >= 0 && idx < bancoDer.length) rows.add(bancoDer[idx]);
+        int pinesPorLado = spec.pinesPorLado();
+        for (int i = 0; i < pinesPorLado; i++) {
+            double[] pIzq = calcularCoordPinMcu(pcbMidX, pcbMidY, rotacion, pinesPorLado, true, i);
+            double[] pDer = calcularCoordPinMcu(pcbMidX, pcbMidY, rotacion, pinesPorLado, false, i);
+            todos.add(pIzq);
+            todos.add(pDer);
+            if (spec.bancoIzq.get(i).esGpioUtil()) gpioIzq.add(pIzq);
+            if (spec.bancoDer.get(i).esGpioUtil()) gpioDer.add(pDer);
         }
 
         return new McuGeometria(
@@ -813,7 +971,7 @@ public class StlGeneratorService {
                 usbMinX, usbMaxX, usbMinY, usbMaxY,
                 new Rect2D(pcbMinX, pcbMinY, pcbMaxX, pcbMaxY),
                 new Rect2D(usbMinX, usbMinY, usbMaxX, usbMaxY),
-                todos, cols, rows
+                todos, gpioIzq, gpioDer
         );
     }
 

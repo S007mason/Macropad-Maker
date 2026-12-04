@@ -3,235 +3,223 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MACROCAD 2D — Diseñador Paramétrico de Teclado Macro</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/styles.css" />
+  <title>MACROCAD 2D — Diseñador Modular de Macropads</title>
+  <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- Barra superior técnica -->
+    <!-- Barra superior -->
     <header class="topbar">
       <div class="brand">
-        <span class="brand-badge">CAD 2D</span>
-        <h1>MACROCAD <span class="muted">v0.3</span></h1>
+        <span class="brand-badge">CAD</span>
+        <div>
+          <h1>MACROCAD <span class="accent">2D</span></h1>
+          <p class="subtitle">Editor modular paramétrico · 1u = 19.05 mm · Pistas en relieve + Esquemático</p>
+        </div>
+      </div>
+
+      <div class="view-switcher" role="tablist" aria-label="Vista principal">
+        <button type="button" class="view-tab active" data-view="pcb">Diseño PCB / Malla 2D</button>
+        <button type="button" class="view-tab" data-view="schematic">Esquemático Electrónico</button>
       </div>
 
       <div class="topbar-actions">
-        <div class="preset-group" role="group" aria-label="Plantillas rápidas">
-          <button type="button" class="btn btn-ghost" data-preset="3x3">3×3</button>
-          <button type="button" class="btn btn-ghost" data-preset="4x3">4×3</button>
-          <button type="button" class="btn btn-ghost" data-preset="l-pad">Forma L</button>
-        </div>
-        <div class="divider-v"></div>
-        <button type="button" id="btn-undo" class="btn btn-secondary" title="Deshacer (Ctrl+Z)" disabled>
-          Deshacer
-        </button>
-        <button type="button" id="btn-reset" class="btn btn-secondary" title="Reiniciar diseño">
-          Reiniciar
-        </button>
-        <div class="divider-v"></div>
-        <button type="button" id="btn-download-malla" class="btn btn-primary" title="Descargar placa superior (Malla o PCB Custom con pistas de cobre)">
-          ⬇ STL Placa / PCB
-        </button>
-        <button type="button" id="btn-download-base" class="btn btn-secondary" title="Descargar base de 2 cm con desnivel de encaje">
-          ⬇ STL Base
-        </button>
+        <button id="btn-undo" class="btn btn-ghost" title="Deshacer (Ctrl+Z)" disabled>↶ Deshacer</button>
+        <button id="btn-reset" class="btn btn-ghost" title="Restaurar cuadrícula 3x3">↺ Reiniciar</button>
+        <button id="btn-download-schematic" class="btn btn-ghost" title="Exportar esquemático en SVG">⚡ SVG Esquemático</button>
+        <button id="btn-download-malla" class="btn btn-primary" title="Descargar STL de la placa superior">⬇ STL Placa</button>
+        <button id="btn-download-base" class="btn btn-secondary" title="Descargar STL de la base con desnivel (20 mm)">⬇ STL Base</button>
       </div>
     </header>
 
-    <!-- Área de trabajo principal -->
     <main class="workspace">
-      <!-- Lienzo CAD central -->
-      <section class="viewport" aria-label="Lienzo de diseño superior 2D">
-        <div class="viewport-hud top-left">
-          <span>VISTA SUPERIOR (TOP-DOWN)</span>
-          <span class="mono">PASO: 1u = 19.05 mm</span>
+      <!-- Panel izquierdo: Lienzo 2D o Esquemático Electrónico -->
+      <section class="canvas-panel">
+        <div class="canvas-toolbar">
+          <div class="legend">
+            <span class="legend-item"><i class="swatch swatch-key"></i> Switch 1u</span>
+            <span class="legend-item"><i class="swatch swatch-mcu"></i> MCU</span>
+            <span class="legend-item"><i class="swatch swatch-copper"></i> Pista COL</span>
+            <span class="legend-item"><i class="swatch swatch-row"></i> Pista ROW</span>
+          </div>
+          <div class="canvas-hint" id="canvas-hint-text">
+            Haz clic en <strong>+</strong> para añadir módulos · Clic en un switch para quitar · Arrastra el <strong>MCU</strong>
+          </div>
         </div>
 
-        <div class="viewport-hud bottom-left" id="status-bar">
-          Haz clic en <strong>+</strong> para añadir módulos, en una tecla para eliminarla o arrastra el <strong>MCU</strong>.
+        <!-- VISTA 1: Editor PCB / Malla 2D -->
+        <div id="view-pcb" class="canvas-viewport">
+          <div class="blueprint-frame">
+            <div class="dim-label dim-top" id="dim-width-label">57.15 mm (3u)</div>
+            <div class="dim-label dim-left" id="dim-height-label">57.15 mm (3u)</div>
+
+            <div id="grid-board" class="grid-board" aria-label="Cuadrícula de diseño del macropad"></div>
+          </div>
         </div>
 
-        <div class="canvas-scroll" id="canvas-scroll">
-          <div class="cad-assembly" id="cad-assembly">
-            <!-- Cota superior (Ancho) -->
-            <div class="ruler-top" id="ruler-top">
-              <div class="ruler-line"></div>
-              <span class="ruler-label mono" id="dim-width-label">3u (57.2 mm)</span>
-              <div class="ruler-line"></div>
+        <!-- VISTA 2: Esquemático Electrónico Completo -->
+        <div id="view-schematic" class="schematic-viewport" hidden>
+          <div class="schematic-card">
+            <div class="schematic-header">
+              <div>
+                <h3 id="schematic-title">ESQUEMÁTICO ELÉCTRICO · MATRIZ CON DIODOS 1N4148</h3>
+                <p id="schematic-subtitle" class="help-text">Conexión pin a pin verificada con el pinout real del microcontrolador.</p>
+              </div>
+              <div class="schematic-badges">
+                <span class="badge-chip amber">DIODE_DIRECTION = COL2ROW</span>
+                <span class="badge-chip cyan" id="schematic-mcu-badge">XIAO ESP32-C3</span>
+              </div>
             </div>
 
-            <div class="cad-middle-row">
-              <!-- Cota izquierda (Alto) -->
-              <div class="ruler-left" id="ruler-left">
-                <div class="ruler-line-v"></div>
-                <span class="ruler-label mono" id="dim-height-label">3u (57.2 mm)</span>
-                <div class="ruler-line-v"></div>
-              </div>
+            <div id="schematic-canvas" class="schematic-canvas"></div>
 
-              <!-- Cuadrícula paramétrica -->
-              <div class="grid-board" id="grid-board" role="grid" aria-label="Matriz del teclado"></div>
+            <div class="firmware-box">
+              <div class="firmware-box-head">
+                <span>ASIGNACIÓN DE PINES REALES (QMK / ZMK / ARDUINO / KMK)</span>
+                <button type="button" id="btn-copy-pins" class="btn btn-xs">Copiar Pines</button>
+              </div>
+              <pre id="firmware-pinout-code" class="firmware-code"></pre>
             </div>
           </div>
         </div>
+
+        <footer class="status-bar" id="status-bar">
+          Listo. Selecciona un modo de placa o revisa el esquemático electrónico.
+        </footer>
       </section>
 
-      <!-- Panel lateral de herramientas -->
-      <aside class="sidebar" aria-label="Herramientas paramétricas">
-        <!-- Indicador de dimensiones -->
-        <div class="panel-section">
-          <div class="section-header">
-            <h2>Dimensiones Totales</h2>
-            <span class="tag mono">1:1</span>
-          </div>
-          <div class="metrics-grid">
-            <div class="metric-card">
-              <span class="metric-label">Filas × Cols</span>
-              <span class="metric-value mono" id="stat-grid">3 × 3</span>
-            </div>
-            <div class="metric-card">
-              <span class="metric-label">Módulos / Teclas</span>
-              <span class="metric-value mono" id="stat-modules">9u (8 teclas)</span>
-            </div>
-            <div class="metric-card">
-              <span class="metric-label">Ancho (X)</span>
-              <span class="metric-value mono" id="stat-width">57.2 mm</span>
-            </div>
-            <div class="metric-card">
-              <span class="metric-label">Alto (Y)</span>
-              <span class="metric-value mono" id="stat-height">57.2 mm</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Tipo de Placa Base de Switches -->
-        <div class="panel-section">
-          <div class="section-header">
-            <h2>Placa de Switches</h2>
-            <span class="tag tag-copper mono" id="plate-mode-tag">MALLA</span>
+      <!-- Panel derecho: Controles paramétricos -->
+      <aside class="inspector-panel">
+        <!-- Tipo de Placa Superior -->
+        <div class="card">
+          <div class="card-header">
+            <h2>1. Tipo de Placa Superior</h2>
+            <span class="tag" id="plate-mode-tag">MALLA</span>
           </div>
 
-          <div class="plate-options" role="group" aria-label="Tipo de placa superior">
+          <div class="plate-selector">
             <button type="button" class="mount-card active" data-plate="malla">
-              <span class="mount-title">Malla estándar</span>
-              <small>Huecos abiertos 14.2 mm</small>
+              <span class="mount-title">Malla Estándar</span>
+              <span class="mount-sub">Huecos 14.20 mm · Encaje a presión</span>
             </button>
-            <button type="button" class="mount-card copper-mode" data-plate="pcb-cobre-arriba">
+            <button type="button" class="mount-card" data-plate="pcb-cobre-arriba">
               <span class="mount-title">PCB Cobre Arriba</span>
-              <small>Pistas en cara superior (apoyo)</small>
+              <span class="mount-sub">Camino relieve +0.80 mm en cara superior</span>
             </button>
-            <button type="button" class="mount-card copper-mode" data-plate="pcb-cobre-abajo">
+            <button type="button" class="mount-card" data-plate="pcb-cobre-abajo">
               <span class="mount-title">PCB Cobre Abajo</span>
-              <small>Pistas en cara inferior</small>
+              <span class="mount-sub">Camino relieve +0.80 mm en cara inferior</span>
             </button>
           </div>
 
-          <div class="pcb-pinout-box" id="pcb-pinout-box" hidden>
-            <div class="pinout-header">
-              <span id="pcb-box-title">ENRUTADO COBRE ARRIBA (-0.80 mm)</span>
-            </div>
-            <p class="pinout-line mono" id="pinout-cols">COL: D0, D1, D2</p>
-            <p class="pinout-line mono" id="pinout-rows">ROW: D10, D9, D8</p>
-            <small class="pinout-note" id="pinout-note">Pega el papel de cobre en la cara superior, recorta el sobrante y apoya los switches encima.</small>
+          <div id="pcb-pinout-box" class="pinout-box" hidden>
+            <div class="pinout-title" id="pcb-box-title">CAMINOS EN RELIEVE +0.80 MM</div>
+            <div class="pinout-row" id="pinout-cols">COL → ...</div>
+            <div class="pinout-row" id="pinout-rows">ROW → ...</div>
+            <p class="pinout-note" id="pinout-note">
+              Pega la cinta de cobre encima de los caminos elevados. En cruces con puente (O&nbsp;&nbsp;O), coloca cinta Kapton debajo.
+            </p>
           </div>
         </div>
 
-        <!-- Expansión en las 4 direcciones -->
-        <div class="panel-section">
-          <div class="section-header">
-            <h2>Expandir Estructura</h2>
-            <span class="hint">+1 fila / col</span>
-          </div>
-          <div class="dpad" role="group" aria-label="Expandir teclado en cuatro direcciones">
-            <button type="button" class="dpad-btn dpad-up" data-dir="up" title="Añadir fila arriba">
-              <span>▲</span>
-              <small>Arriba</small>
-            </button>
-            <button type="button" class="dpad-btn dpad-left" data-dir="left" title="Añadir columna a la izquierda">
-              <span>◀</span>
-              <small>Izq.</small>
-            </button>
-            <div class="dpad-center mono">XY</div>
-            <button type="button" class="dpad-btn dpad-right" data-dir="right" title="Añadir columna a la derecha">
-              <span>▶</span>
-              <small>Der.</small>
-            </button>
-            <button type="button" class="dpad-btn dpad-down" data-dir="down" title="Añadir fila abajo">
-              <span>▼</span>
-              <small>Abajo</small>
-            </button>
+        <!-- Expansión rápida por lados -->
+        <div class="card">
+          <h2>2. Expandir Estructura</h2>
+          <p class="help-text">Añade una fila o columna completa en cualquier dirección.</p>
+          <div class="dpad-grid">
+            <span></span>
+            <button class="dpad-btn" data-dir="up" title="Añadir fila arriba">▲ Arriba</button>
+            <span></span>
+            <button class="dpad-btn" data-dir="left" title="Añadir columna izquierda">◀ Izq</button>
+            <div class="dpad-center">1u</div>
+            <button class="dpad-btn" data-dir="right" title="Añadir columna derecha">Der ▶</button>
+            <span></span>
+            <button class="dpad-btn" data-dir="down" title="Añadir fila abajo">▼ Abajo</button>
+            <span></span>
           </div>
         </div>
 
         <!-- Configuración del Microcontrolador -->
-        <div class="panel-section">
-          <div class="section-header">
-            <h2>Microcontrolador (MCU)</h2>
-            <span class="tag tag-mcu mono" id="mcu-coords">X:1 Y:0</span>
+        <div class="card">
+          <div class="card-header">
+            <h2>3. Microcontrolador (MCU)</h2>
+            <span class="tag" id="mcu-coords">X:1 Y:0</span>
           </div>
 
-          <div class="field-group">
-            <label for="select-mcu-model" class="control-label">Placa ESP / Arduino</label>
-            <select id="select-mcu-model" class="cad-select">
-              <option value="xiao-esp32c3">Seeed XIAO ESP32-C3 / RP2040 (1u · 2×7)</option>
-              <option value="esp32-s3-zero">ESP32-S3 Zero / RP2040-Zero (1×2u · 2×9)</option>
-              <option value="arduino-pro-micro">Arduino Pro Micro ATmega32U4 (1×2u · 2×12)</option>
-              <option value="arduino-nano">Arduino Nano / Nano ESP32 (1×3u · 2×15)</option>
-              <option value="nice-nano">Nice!Nano v2 Wireless (1×2u · 2×12)</option>
-            </select>
-            <span class="spec-caption mono" id="mcu-spec-info">PCB: 17.8×17.5 mm · Paso 2.54 mm</span>
-          </div>
+          <label class="field-label" for="select-mcu-model">Placa controladora</label>
+          <select id="select-mcu-model" class="select-input">
+            <option value="xiao-esp32c3">Seeed XIAO ESP32-C3 (14 pines · 1u)</option>
+            <option value="esp32-s3-zero">ESP32-S3 Zero (18 pines · 2u)</option>
+            <option value="arduino-pro-micro">Arduino Pro Micro (24 pines · 2u)</option>
+            <option value="arduino-nano">Arduino Nano (30 pines · 3u)</option>
+            <option value="nice-nano">Nice!Nano v2 (24 pines · 2u)</option>
+          </select>
+          <p class="spec-caption" id="mcu-spec-info">PCB: 17.8×17.5 mm · Pines reales verificados</p>
 
-          <div class="field-group">
-            <span class="control-label">Tipo de encaje MCU</span>
-            <div class="mount-options" role="group" aria-label="Tipo de encaje del microcontrolador">
-              <button type="button" class="mount-card active" data-mount="plano">
-                <span class="mount-title">Hueco plano</span>
-                <small>Apertura libre estándar</small>
-              </button>
-              <button type="button" class="mount-card" data-mount="pines">
-                <span class="mount-title">Con mini agujeros</span>
-                <small>Cuna PCB + pines 2.54 mm</small>
-              </button>
-            </div>
-          </div>
-
-          <button type="button" id="btn-move-mcu" class="btn btn-toggle full-width">
-            Reubicar MCU (clic en celda)
-          </button>
-
-          <div class="control-row">
-            <span class="control-label">Rotación USB</span>
-            <button type="button" id="btn-rotate-step" class="btn btn-secondary btn-sm mono" title="Rotar 90° (Tecla R)">
-              ↻ +90°
+          <label class="field-label">Tipo de encaje (en modo Malla)</label>
+          <div class="mount-selector">
+            <button type="button" class="mount-card active" data-mount="plano">
+              <span class="mount-title">Hueco plano</span>
+              <span class="mount-sub">Cavidad abierta</span>
+            </button>
+            <button type="button" class="mount-card" data-mount="pines">
+              <span class="mount-title">Cuna + mini agujeros</span>
+              <span class="mount-sub">Paso 2.54 mm · Ø 1.3 mm</span>
             </button>
           </div>
 
-          <div class="rotation-grid" role="group" aria-label="Ángulo de rotación del microcontrolador">
-            <button type="button" class="rot-btn active" data-deg="0">0°</button>
-            <button type="button" class="rot-btn" data-deg="90">90°</button>
-            <button type="button" class="rot-btn" data-deg="180">180°</button>
-            <button type="button" class="rot-btn" data-deg="270">270°</button>
+          <div class="control-row">
+            <button id="btn-move-mcu" class="btn btn-outline full-width">
+              ✥ Reubicar MCU en cuadrícula
+            </button>
           </div>
+
+          <label class="field-label">Orientación del conector USB</label>
+          <div class="rotation-group" role="group" aria-label="Rotación del microcontrolador">
+            <button class="rot-btn active" data-deg="0">0° ↑</button>
+            <button class="rot-btn" data-deg="90">90° →</button>
+            <button class="rot-btn" data-deg="180">180° ↓</button>
+            <button class="rot-btn" data-deg="270">270° ←</button>
+          </div>
+
+          <button id="btn-rotate-step" class="btn btn-subtle full-width">
+            ⟳ Girar +90° (Tecla R)
+          </button>
         </div>
 
-        <!-- Leyenda técnica -->
-        <div class="panel-section legend-section">
-          <h2>Leyenda</h2>
-          <ul class="legend-list">
-            <li><span class="swatch swatch-key"></span> Módulo interruptor (MX 3/5-pin)</li>
-            <li><span class="swatch swatch-copper"></span> Pista de cobre rebajada (-0.8 mm)</li>
-            <li><span class="swatch swatch-mcu"></span> Alojamiento MCU + puerto USB</li>
-            <li><span class="swatch swatch-ghost"></span> Expansión puntual (+1u)</li>
-          </ul>
+        <!-- Métricas del diseño -->
+        <div class="card">
+          <h2>4. Cotas y Plantillas</h2>
+          <div class="metrics-grid">
+            <div class="metric">
+              <span class="metric-label">Matriz</span>
+              <strong class="metric-val" id="stat-grid">3 × 3</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Módulos</span>
+              <strong class="metric-val" id="stat-modules">9u (8 teclas)</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Ancho Total</span>
+              <strong class="metric-val" id="stat-width">57.2 mm</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Alto Total</span>
+              <strong class="metric-val" id="stat-height">57.2 mm</strong>
+            </div>
+          </div>
+
+          <div class="presets-row">
+            <button class="btn btn-xs" data-preset="3x3">3×3</button>
+            <button class="btn btn-xs" data-preset="4x3">4×3</button>
+            <button class="btn btn-xs" data-preset="l-pad">L-Pad</button>
+          </div>
         </div>
       </aside>
     </main>
   </div>
 
-  <script src="./js/api.js"></script>
-  <script src="./js/app.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>
